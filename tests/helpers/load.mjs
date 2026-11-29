@@ -17,12 +17,13 @@ export function defaultPrefs() {
 }
 
 /** A fresh module instance. `prefs` overrides defaults; `isWin` / `isMac` pick the platform. */
-export function load({ prefs = {}, isWin = false, isMac = true, version = "0.0.0-test", services = {}, globals = {}, Subprocess = null } = {}) {
+export function load({ prefs = {}, isWin = false, isMac = true, version = "0.0.0-test", services = {}, globals = {}, Subprocess = null, zotero = {} } = {}) {
   const store = Object.assign(defaultPrefs(), Object.fromEntries(Object.entries(prefs).map(([k, v]) => ["clitrans." + k, v])));
   const Zotero = {
     isWin, isMac,
     debug() {},
     Prefs: { get: (k) => store[k], set: (k, v) => { store[k] = v; } },
+    ...zotero,
   };
   const ctx = vm.createContext({ TextDecoder, TextEncoder, URL, console, ...globals });
   vm.runInContext(read("content/clitrans.js"), ctx, { filename: "content/clitrans.js" });
@@ -51,4 +52,65 @@ export function fakeLogins({ broken = false } = {}) {
     },
     globals: { Components: { Constructor: () => LoginInfo, interfaces: { nsILoginInfo: {} } } },
   };
+}
+
+/** A stand-in for `codex app-server` on Subprocess: answers the JSON-RPC calls Verso makes and streams
+ *  `reply(text)` back in pieces. `script` can override what happens per spawn / per turn. */
+export function fakeCodex({ reply = (u) => "译文：" + u, failTurn = null, unknownFlag = null, exitAtStart = false } = {}) {
+  const log = { spawns: [], requests: [], unsubscribed: [], interrupted: [] };
+  const Subprocess = {
+    call: async ({ arguments: args }) => {
+      log.spawns.push(args);
+      const out = [], errOut = [];
+      let closed = false;
+      const wakes = new Map(); // one waiting reader per queue
+      const wake = (q) => { const w = wakes.get(q); if (w) { wakes.delete(q); w(); } };
+      const push = (q, s) => { q.push(new TextEncoder().encode(s)); wake(q); };
+      const emit = (m) => { if (!broken) push(out, JSON.stringify(m) + "\n"); };
+      const close = () => { closed = true; wake(out); wake(errOut); };
+      const reader = (q) => ({ read: async () => { for (;;) { if (q.length) return q.shift(); if (closed) return new Uint8Array(0); await new Promise((r) => wakes.set(q, r)); } } });
+      const broken = exitAtStart || (unknownFlag && args.includes(unknownFlag));
+      if (broken) {
+        setTimeout(() => { push(errOut, exitAtStart ? "boom: cannot start\n" : "Error: Unknown feature flag: " + unknownFlag + "\n"); close(); }, 5);
+      }
+      let threads = 0;
+      const proc = {
+        stdout: reader(out), stderr: reader(errOut),
+        kill: () => close(),
+        wait: async () => ({ exitCode: 0 }),
+        stdin: {
+          close: async () => {},
+          write: async (s) => {
+            for (const line of String(s).split("\n").filter(Boolean)) {
+              const m = JSON.parse(line);
+              if (m.id == null) continue; // notifications
+              log.requests.push(m.method);
+              if (m.method === "initialize") emit({ id: m.id, result: { userAgent: "fake" } });
+              else if (m.method === "thread/start") emit({ id: m.id, result: { thread: { id: "t" + ++threads, base: m.params.baseInstructions, model: m.params.model } } });
+              else if (m.method === "thread/unsubscribe") { log.unsubscribed.push(m.params.threadId); emit({ id: m.id, result: {} }); }
+              else if (m.method === "turn/interrupt") { log.interrupted.push(m.params.threadId); emit({ id: m.id, result: {} }); }
+              else if (m.method === "turn/start") {
+                const tid = m.params.threadId, text = m.params.input.filter((i) => i.type === "text").map((i) => i.text).join("");
+                emit({ id: m.id, result: { turn: { id: "turn-" + tid, status: "inProgress" } } });
+                if (text === "HANG") continue;
+                setTimeout(() => {
+                  if (failTurn) {
+                    emit({ method: "error", params: { threadId: tid, turnId: "x", willRetry: false, error: { message: failTurn } } });
+                    emit({ method: "turn/completed", params: { threadId: tid, turn: { id: "x", status: "failed", items: [], error: { message: failTurn } } } });
+                    return;
+                  }
+                  const full = reply(text, m.params);
+                  for (let k = 0; k < full.length; k += 3) emit({ method: "item/agentMessage/delta", params: { threadId: tid, turnId: "x", itemId: "msg1", delta: full.slice(k, k + 3) } });
+                  emit({ method: "item/completed", params: { threadId: tid, item: { type: "agentMessage", id: "msg1", text: full } } });
+                  emit({ method: "turn/completed", params: { threadId: tid, turn: { id: "x", status: "completed", items: [] } } });
+                }, 5);
+              } else emit({ id: m.id, error: { code: -32601, message: "unknown " + m.method } });
+            }
+          },
+        },
+      };
+      return proc;
+    },
+  };
+  return { Subprocess, log };
 }

@@ -630,6 +630,7 @@ function createCLITrans(env) {
     for (const p of liveProcs) { try { p.kill(); n++; } catch (e) {} }
     liveProcs.clear();
     for (const job of docJobs.values()) job.cancelled = true;
+    if (codexSrv) stopCodexServer(codexSrv); // also clears its idle timer
     return n;
   }
 
@@ -746,9 +747,230 @@ function createCLITrans(env) {
     a.push("-");
     return a;
   }
-  async function callCodex(system, user, images) {
+  // ---- Codex app-server: one Codex process kept running, which streams the answer as it is written.
+  // `codex exec` starts a new process for every call (~1.5 s) and only prints the finished answer. The
+  // app-server is started on first use, stops after 10 idle minutes or when the plugin shuts down, and each
+  // call runs in its own throw-away (ephemeral) thread. If it cannot be used, calls go through `codex exec`.
+  const CODEX_IDLE_MS = 10 * 60 * 1000;
+  let codexSrv = null;          // { proc, rpc, threads, active, stderr, dead, idleTimer, ready }
+  let codexSrvFailures = 0;     // after two failed starts this session, use `codex exec` only
+
+  /** Pure: names of the MCP servers a Codex config.toml defines ([mcp_servers.NAME]), for switching them off. */
+  function codexMcpServerNames(toml) {
+    const out = new Set();
+    for (const m of String(toml || "").matchAll(/^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*([A-Za-z0-9_-]+)[ \t]*\]/gm)) out.add(m[1]);
+    return [...out];
+  }
+  /** Pure: newline-delimited JSON-RPC over a pipe. `write` sends a string; feed() takes what the pipe gave. */
+  function createRpc(write, { onNotification, onServerRequest } = {}) {
+    let nextId = 0, buf = "";
+    const pending = new Map();
+    const handle = (m) => {
+      if (m && m.id != null && !m.method && pending.has(m.id)) {
+        const p = pending.get(m.id);
+        pending.delete(m.id);
+        if (p.timer) env.clearTimeout(p.timer);
+        if (m.error) { const e = new Error((m.error && m.error.message) || "JSON-RPC error"); e.rpc = m.error; p.reject(e); } else p.resolve(m.result);
+      } else if (m && m.id != null && m.method) {
+        // the server asks us something (approvals, user input): a translator never grants anything
+        const reply = onServerRequest ? onServerRequest(m) : null;
+        write(JSON.stringify(reply ? { id: m.id, result: reply } : { id: m.id, error: { code: -32601, message: "not supported by Verso" } }) + "\n");
+      } else if (m && m.method && onNotification) onNotification(m);
+    };
+    return {
+      request(method, params, timeoutMs) {
+        const id = ++nextId;
+        return new Promise((resolve, reject) => {
+          const p = { resolve, reject, timer: null };
+          if (timeoutMs) p.timer = env.setTimeout(() => { pending.delete(id); reject(new Error(method + " 没有响应（" + Math.round(timeoutMs / 1000) + " 秒）")); }, timeoutMs);
+          pending.set(id, p);
+          write(JSON.stringify(params === undefined ? { id, method } : { id, method, params }) + "\n");
+        });
+      },
+      notify(method, params) { write(JSON.stringify(params === undefined ? { method } : { method, params }) + "\n"); },
+      feed(chunk) {
+        buf += chunk;
+        let k;
+        while ((k = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, k).trim();
+          buf = buf.slice(k + 1);
+          if (!line) continue;
+          let m;
+          try { m = JSON.parse(line); } catch (e) { LOG("app-server sent a non-JSON line", line.slice(0, 120)); continue; }
+          handle(m);
+        }
+      },
+      failAll(err) {
+        for (const p of pending.values()) { if (p.timer) env.clearTimeout(p.timer); p.reject(err); }
+        pending.clear();
+      },
+      get pending() { return pending.size; },
+    };
+  }
+  /** Pure: follows one turn's notifications; done(text) / fail(error) when the turn ends. */
+  function codexTurnTracker(threadId, { onDelta, done, fail }) {
+    let item = null, text = "", final = null, errMsg = "";
+    return (m) => {
+      const p = m.params || {};
+      if (p.threadId !== threadId) return;
+      if (m.method === "item/agentMessage/delta") {
+        if (p.itemId !== item) { item = p.itemId; text = ""; } // a new message replaces the one shown
+        text += p.delta || "";
+        if (onDelta) { try { onDelta(text); } catch (e) { LOG(e); } }
+      } else if (m.method === "item/completed" && p.item && p.item.type === "agentMessage") {
+        final = String(p.item.text || "");
+      } else if (m.method === "error" && p.error && !p.willRetry) {
+        errMsg = String(p.error.message || "");
+      } else if (m.method === "turn/completed") {
+        const turn = p.turn || {};
+        if (turn.status === "completed") done(String(final != null ? final : text).trim());
+        else fail(new Error((turn.error && turn.error.message) || errMsg || "Codex 没有完成这次回答（" + (turn.status || "未知状态") + "）"));
+      }
+    };
+  }
+  async function readCodexConfig() {
+    const home = envVar("CODEX_HOME") || joinPath(homeDir(), ".codex");
+    try { return String(await Zotero.File.getContentsAsync(joinPath(home, "config.toml"))); } catch (e) { return ""; }
+  }
+  function codexIdleCheck(srv) {
+    if (srv.idleTimer) { env.clearTimeout(srv.idleTimer); srv.idleTimer = null; }
+    if (srv.active === 0 && !srv.dead) srv.idleTimer = env.setTimeout(() => { if (srv.active === 0) stopCodexServer(srv); }, CODEX_IDLE_MS);
+  }
+  function stopCodexServer(srv = codexSrv) {
+    if (!srv) return;
+    srv.dead = true;
+    if (srv.idleTimer) { env.clearTimeout(srv.idleTimer); srv.idleTimer = null; }
+    try { srv.proc && srv.proc.kill(); } catch (e) {}
+    if (srv.proc) liveProcs.delete(srv.proc);
+    if (codexSrv === srv) codexSrv = null;
+  }
+  async function startCodexServer() {
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
+    const spec = await launchSpec(codex);
+    const dropped = new Set();
+    const mcpOff = pref("codexLite") ? codexMcpServerNames(await readCodexConfig()) : [];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const args = ["app-server"];
+      for (const f of CODEX_DISABLE) if (!dropped.has(f)) args.push("--disable", f);
+      for (const n of mcpOff) args.push("-c", "mcp_servers." + n + ".enabled=false");
+      const proc = await env.Subprocess.call({
+        command: spec.command,
+        arguments: spec.prefix.concat(args),
+        environment: Object.assign({ PATH: searchPATH(), NO_COLOR: "1" }, await aiProxyEnv()),
+        environmentAppend: true,
+        workdir: tmpDir(),
+        stderr: "pipe",
+      });
+      liveProcs.add(proc);
+      const srv = { proc, threads: new Map(), active: 0, stderr: "", dead: false, idleTimer: null };
+      srv.rpc = createRpc((s) => { proc.stdin.write(s).catch((e) => LOG("app-server write failed", e)); }, {
+        onNotification: (m) => { for (const h of srv.threads.values()) h(m); },
+      });
+      const pump = async (pipe, sink) => {
+        const dec = new TextDecoder("utf-8");
+        try {
+          for (;;) {
+            const b = await pipe.read();
+            const u8 = b instanceof Uint8Array ? b : new Uint8Array(b || 0);
+            if (!u8.length) break;
+            sink(dec.decode(u8, { stream: true }));
+          }
+        } catch (e) {}
+      };
+      pump(proc.stderr, (s) => { srv.stderr = (srv.stderr + s).slice(-4000); });
+      pump(proc.stdout, (s) => srv.rpc.feed(s)).then(() => {
+        const tail = srv.stderr.trim().split("\n").slice(-3).join("\n");
+        srv.dead = true;
+        liveProcs.delete(proc);
+        if (codexSrv === srv) codexSrv = null;
+        const err = new Error("Codex 后台服务已退出" + (tail ? "：\n" + tail : ""));
+        srv.rpc.failAll(err);
+        for (const h of srv.threads.values()) h({ method: "verso/exit", params: {}, error: err });
+      });
+      try {
+        await srv.rpc.request("initialize", { clientInfo: { name: "verso", title: "Verso", version: env.version || "0" } }, 30000);
+        srv.rpc.notify("initialized");
+        LOG("Codex app-server ready", args.length, "args");
+        return srv;
+      } catch (e) {
+        stopCodexServer(srv);
+        await sleep(200);
+        const fm = srv.stderr.match(/Unknown feature flag:\s*([\w-]+)/i) || srv.stderr.match(/unknown feature[^\w]+([\w-]+)/i);
+        if (fm && CODEX_DISABLE.includes(fm[1]) && !dropped.has(fm[1])) { dropped.add(fm[1]); continue; }
+        throw new Error("Codex 后台服务启动失败：" + ((e && e.message) || e) + (srv.stderr.trim() ? "\n" + srv.stderr.trim().slice(-600) : ""));
+      }
+    }
+    throw new Error("Codex 后台服务启动失败");
+  }
+  async function codexServer() {
+    if (codexSrv && !codexSrv.dead) return codexSrv.ready;
+    const srv = { dead: false };
+    codexSrv = srv;
+    srv.ready = startCodexServer().then((real) => {
+      if (codexSrv === srv) codexSrv = real; else stopCodexServer(real); // stopped while starting
+      real.ready = Promise.resolve(real);
+      return real;
+    }, (e) => { if (codexSrv === srv) codexSrv = null; throw e; });
+    return srv.ready;
+  }
+  /** One question to the warm app-server. Errors before the turn started carry `beforeTurn`. */
+  async function codexTurn(system, user, images, { onDelta, timeoutMs } = {}) {
+    let srv, tid = null, started = false, timer = null;
+    try {
+      srv = await codexServer();
+    } catch (e) { e.beforeTurn = true; throw e; }
+    srv.active++;
+    codexIdleCheck(srv);
+    try {
+      const model = (pref("codexModel") || "").trim();
+      const th = await srv.rpc.request("thread/start", Object.assign({
+        cwd: tmpDir(), sandbox: "read-only", approvalPolicy: "never", ephemeral: true,
+        baseInstructions: system || "You are a helpful assistant.",
+      }, model ? { model } : {}), 30000);
+      tid = th && th.thread && th.thread.id;
+      if (!tid) throw new Error("app-server 没有返回 thread id");
+      const result = new Promise((done, fail) => {
+        const track = codexTurnTracker(tid, { onDelta, done, fail });
+        srv.threads.set(tid, (m) => (m.error ? fail(m.error) : track(m)));
+      });
+      const input = (images || []).map((path) => ({ type: "localImage", path })).concat([{ type: "text", text: String(user || "") }]);
+      const effort = (pref("codexEffort") || "").trim();
+      const ts = await srv.rpc.request("turn/start", Object.assign({ threadId: tid, input }, effort ? { effort } : {}), 30000);
+      started = true;
+      const turnId = ts && ts.turn && ts.turn.id;
+      const limit = new Promise((_, fail) => {
+        timer = env.setTimeout(() => {
+          srv.rpc.request("turn/interrupt", { threadId: tid, turnId }, 10000).catch(() => {});
+          fail(new Error("超时被终止（" + Math.round((timeoutMs || 180000) / 1000) + " 秒）"));
+        }, timeoutMs || 180000);
+      });
+      return await Promise.race([result, limit]);
+    } catch (e) {
+      if (!started) e.beforeTurn = true;
+      throw e;
+    } finally {
+      if (timer) env.clearTimeout(timer);
+      if (tid) { srv.threads.delete(tid); if (!srv.dead) srv.rpc.request("thread/unsubscribe", { threadId: tid }, 10000).catch(() => {}); }
+      srv.active--;
+      codexIdleCheck(srv);
+    }
+  }
+
+  async function callCodex(system, user, images, { onDelta } = {}) {
+    const codex = resolveTool("codex");
+    if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
+    const timeoutMs = (Number(pref("cliTimeoutSec")) || 180) * 1000;
+    if (pref("codexAppServer") !== false && codexSrvFailures < 2) {
+      try {
+        return await withCliSlot(() => codexTurn(system, user, images, { onDelta, timeoutMs }));
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        if (!e.beforeTurn) throw new Error("Codex 调用失败：" + msg + await netHint(msg, "Codex（OpenAI）"));
+        codexSrvFailures++;
+        LOG("Codex app-server not usable, using codex exec:", msg);
+      }
+    }
     return withCliSlot(async () => {
       const work = tmpDir();
       const id = uid();
@@ -839,11 +1061,11 @@ function createCLITrans(env) {
     if (engine === "deepseek") return deepseekCanSee();
     return false;
   }
-  function callVision(engine, system, user, images) {
+  function callVision(engine, system, user, images, opts) {
     if (engine === "claude") return callClaudeVision(system, user, images);
     if (engine === "gemini") return callGemini(system, user, images);
     if (engine === "deepseek") return callDeepSeek(system, user, images);
-    return callCodex(system, user, images);
+    return callCodex(system, user, images, opts);
   }
 
   const ENGINES = {
@@ -867,8 +1089,9 @@ function createCLITrans(env) {
     const e = pref("defaultEngine");
     return ENGINES[e] ? e : "google";
   }
-  async function callLLM(engine, system, user) {
-    if (engine === "codex") return callCodex(system, user);
+  /** opts.onDelta(textSoFar): the answer as it is being written (GPT through the app-server). */
+  async function callLLM(engine, system, user, opts) {
+    if (engine === "codex") return callCodex(system, user, null, opts);
     if (engine === "claude") return callClaude(system, user);
     if (engine === "gemini") return callGemini(system, user);
     if (engine === "deepseek") return callDeepSeek(system, user);
@@ -901,7 +1124,7 @@ function createCLITrans(env) {
     return v;
   }
 
-  async function translate(text, engine, { raw, fresh } = {}) {
+  async function translate(text, engine, { raw, fresh, onPartial } = {}) {
     text = raw ? String(text || "") : cleanSelection(text);
     if (!text.trim()) return text;
     engine = engine || defaultEngine();
@@ -910,7 +1133,7 @@ function createCLITrans(env) {
     return memoized(memoKey("t", engine, text), () => {
       if (engine === "google") return translateGoogle(text, tl);
       const gl = glossaryForText(parseGlossary(pref("glossary")), text);
-      return callLLM(engine, translatorSystemPrompt(pref("targetLangName") || "简体中文", gl), text);
+      return callLLM(engine, translatorSystemPrompt(pref("targetLangName") || "简体中文", gl), text, { onDelta: onPartial });
     }, fresh);
   }
 
@@ -1533,7 +1756,8 @@ function createCLITrans(env) {
         if (noVision) st.textContent += "（" + noVision + "）";
         const sys = qaSystemPrompt(pref("targetLangName") || "简体中文");
         const user = buildQAPrompt(Object.assign({}, c, { history, question, imageNote }));
-        const text = String(images.length ? await callVision(eng, sys, user, images) : await callLLM(eng, sys, user)).trim();
+        const onDelta = (t) => { if (t) a.textContent = t.replace(/\*\*/g, ""); }; // GPT: the answer as it is written
+        const text = String(images.length ? await callVision(eng, sys, user, images, { onDelta }) : await callLLM(eng, sys, user, { onDelta })).trim();
         history.push({ q: question, a: text });
         a.textContent = "";
         a.appendChild(renderAnswer(doc, text));
@@ -1630,6 +1854,13 @@ function createCLITrans(env) {
       loader.style.display = "block";
       status.textContent = engineLabel(eng) + " 翻译中…" + (ENGINES[eng].cli ? "约需几秒" : "");
       const t0 = Date.now();
+      // GPT writes the answer bit by bit: show it as it comes
+      let streamed = false;
+      const partial = (t) => {
+        if (seq !== runSeq || !t) return;
+        if (!streamed) { streamed = true; loader.style.display = "none"; status.textContent = engineLabel(eng) + " 生成中…"; }
+        result.textContent = t.replace(/\*\*/g, ""); // bold markers: rendered once the answer is complete
+      };
       try {
         // paragraphs with formulas: the extracted text has lost fractions and scripts, so a vision engine
         // translates from a picture of the printed paragraph and writes the math as LaTeX (rendered below)
@@ -1641,12 +1872,12 @@ function createCLITrans(env) {
           if (img) {
             try {
               text = await memoized(memoKey("v", eng, source), () => callVision(eng, paraVisionPrompt(pref("targetLangName") || "简体中文",
-                glossaryForText(parseGlossary(pref("glossary")), source)), "Extracted text (formulas may be garbled — trust the image):\n" + source, [img]));
+                glossaryForText(parseGlossary(pref("glossary")), source)), "Extracted text (formulas may be garbled — trust the image):\n" + source, [img], { onDelta: partial }));
               viaImage = true;
             } catch (e) { LOG("vision translation failed, falling back to text", e); }
           }
         }
-        if (text == null) text = await translate(source, eng);
+        if (text == null) text = await translate(source, eng, { onPartial: partial });
         if (seq !== runSeq) return;
         const clean = String(text).replace(/<\/?(?:sup|sub|b|i|em|strong|span|p|br)\b[^>]*>/gi, "").trim();
         current = { engine: eng, text: clean };
@@ -1654,7 +1885,7 @@ function createCLITrans(env) {
         result.textContent = "";
         if (viaImage || splitMath(clean).some((x) => x.t !== "text")) result.appendChild(renderAnswer(doc, clean));
         else result.textContent = clean;
-        anim(result, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "ease-out" });
+        if (!streamed) anim(result, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "ease-out" });
         status.textContent = "Verso · " + engineLabel(eng) + (viaImage ? " · 看图" : "") + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s" + (note ? " · " + note : "");
       } catch (e) {
         if (seq !== runSeq) { LOG(e); return; }
@@ -3252,7 +3483,7 @@ function createCLITrans(env) {
     ensureTokens, registerEndpoints, unregisterEndpoints, buildPopup, buildToolbar, attachAllReaders,
     detachAllReaders, translate, translateDocument, relayoutDocument, runningDocJobs, cancelDocJobs, killAllProcesses, saveToNote, selfTest, describeSetup,
     setupEnvironment, checkEnvironment, findPython, IS_WIN,
-    checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, version: env.version,
+    checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, stopCodexServer: () => stopCodexServer(), version: env.version,
     getSecret: secret, setSecret, migrateSecrets, listApiModels,
     resolveTool, ENGINES, LAYOUTS, engineLabel, docLayout, listCodexModels,
     // exported for tests
@@ -3262,7 +3493,7 @@ function createCLITrans(env) {
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

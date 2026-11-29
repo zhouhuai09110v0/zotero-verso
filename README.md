@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.6-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.7-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.6.xpi`](verso-0.9.6.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.7.xpi`](verso-0.9.7.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -193,7 +193,8 @@ DeepSeek 用官方 API：在 [platform.deepseek.com](https://platform.deepseek.c
 
 - GPT 的模型可以点「读取我的模型」，从你账号可用的模型里选；填了 API Key 的 Gemini 和 DeepSeek 也可以点「读取可用模型」，模型更新后不用等插件升级。
 - 找不到命令行工具时，可以手动填写完整路径。例如 Windows 下 npm 安装的 Codex 一般在 `C:\Users\你的用户名\AppData\Roaming\npm\codex.cmd`。
-- 命令行引擎每次调用需要几秒启动时间，所以划词翻译想要即时响应的话，建议默认引擎用 Google 或填了 API Key 的 Gemini。
+- GPT 的译文和问答回答会边生成边显示：插件让 Codex 在后台常驻，第一次调用之后明显更快，空闲 10 分钟自动退出（设置里可关闭，关闭后回到每次单独启动）。
+- Claude 等命令行引擎每次调用仍需要几秒启动时间，所以划词翻译想要即时响应的话，建议默认引擎用 Google、DeepSeek 或填了 API Key 的 Gemini。
 
 ---
 
@@ -357,6 +358,11 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.7**
+- GPT（Codex）的译文和问答回答边生成边显示，不用等整段写完：插件让 Codex 在后台常驻，第二次起少了每次约 1.5 秒的启动时间，空闲 10 分钟或关闭 Zotero 时自动退出；
+- 后台常驻时会跳过你在 Codex 里配置的 MCP 服务器（精简模式下），避免拖慢翻译；用不了时自动回到原来的调用方式；
+- 设置里可以关闭「GPT 边生成边显示」。
 
 **0.9.6**
 - 段落翻译能接上跨栏、跨页的段落：点击左栏底部或右栏顶部的半段话，会连同另一栏 / 另一页的续文一起翻译，续文用虚线框标出；

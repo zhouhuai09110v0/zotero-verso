@@ -1,8 +1,8 @@
 // Unit tests for the pure parts of content/clitrans.js. Run: npm test (or node --test tests/)
-import { test, describe } from "node:test";
+import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { load, plain, read, fakeLogins } from "./helpers/load.mjs";
+import { load, plain, read, fakeLogins, fakeCodex } from "./helpers/load.mjs";
 
 const { t } = load();
 
@@ -466,4 +466,81 @@ describe("paragraphs across columns and pages", () => {
     assert.equal(t.joinParagraphParts(["a b", "c", undefined]), "a b c");
   });
   const cleanText = (s) => t.cleanSelection(s);
+});
+
+describe("GPT through the Codex app-server", () => {
+  const zotero = { File: { pathToFile: () => ({ exists: () => true }), getContentsAsync: async () => { throw new Error("no file"); } }, getTempDirectory: () => ({ path: "/tmp" }) };
+  const loaded = [];
+  after(() => { for (const m of loaded) m.killAllProcesses(); });
+  const track = (r) => { loaded.push(r.mod); return r; };
+  const codexLoad = (fake, prefs = {}) => track(load({ Subprocess: fake.Subprocess, zotero, prefs: { codexPath: "/fake/codex", cliUseSystemProxy: false, codexModel: "gpt-test", ...prefs } }));
+
+  test("streams the answer, reuses one server, cleans up each thread", async () => {
+    const fake = fakeCodex();
+    const { mod, t: x } = codexLoad(fake);
+    const seen = [];
+    const out = await x.callCodex("SYSTEM", "hello world", null, { onDelta: (s) => seen.push(s) });
+    assert.equal(out, "译文：hello world");
+    assert.ok(seen.length >= 3 && seen[0].length < out.length && seen.at(-1) === out, JSON.stringify(seen));
+    assert.equal(await x.callCodex("S", "again"), "译文：again");
+    assert.equal(fake.log.spawns.length, 1, "one app-server for both calls");
+    assert.equal(fake.log.spawns[0][0], "app-server");
+    assert.ok(fake.log.spawns[0].includes("--disable") && fake.log.spawns[0].includes("hooks"));
+    assert.deepEqual(fake.log.requests.filter((r) => r !== "thread/unsubscribe"), ["initialize", "thread/start", "turn/start", "thread/start", "turn/start"]);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(fake.log.unsubscribed, ["t1", "t2"]);
+    assert.equal(mod.killAllProcesses(), 1); // shutdown ends the server
+  });
+  test("a failed turn is reported with the model's message", async () => {
+    const { t: x } = codexLoad(fakeCodex({ failTurn: "You've hit your usage limit." }));
+    await assert.rejects(x.callCodex("S", "hi"), /Codex 调用失败：You've hit your usage limit/);
+  });
+  test("a feature flag the installed Codex does not know is dropped", async () => {
+    const fake = fakeCodex({ unknownFlag: "worktrees" });
+    const { t: x } = codexLoad(fake);
+    assert.equal(await x.codexTurn("S", "hi"), "译文：hi");
+    assert.equal(fake.log.spawns.length, 2);
+    assert.ok(fake.log.spawns[0].includes("worktrees") && !fake.log.spawns[1].includes("worktrees"));
+  });
+  test("a server that cannot start is flagged so the caller can fall back to codex exec", async () => {
+    const { t: x } = codexLoad(fakeCodex({ exitAtStart: true }));
+    const e = await x.codexTurn("S", "hi").then(() => null, (err) => err);
+    assert.ok(e && e.beforeTurn, String(e));
+    assert.match(e.message, /启动失败|已退出/);
+  });
+  test("a turn that runs too long is interrupted", async () => {
+    const fake = fakeCodex();
+    const { t: x } = codexLoad(fake);
+    await assert.rejects(x.codexTurn("S", "HANG", null, { timeoutMs: 30 }), /超时/);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(fake.log.interrupted, ["t1"]);
+  });
+  test("images go in as local image inputs", async () => {
+    let params = null;
+    const fake = fakeCodex({ reply: (u, p) => { params = p; return "ok"; } });
+    const { t: x } = codexLoad(fake, { codexEffort: "low" });
+    await x.codexTurn("S", "look", ["/tmp/a.png"]);
+    assert.deepEqual(plain(params.input), [{ type: "localImage", path: "/tmp/a.png" }, { type: "text", text: "look" }]);
+    assert.equal(params.effort, "low");
+  });
+  test("JSON-RPC lines split across reads; the server's own requests are declined", () => {
+    const sent = [], notes = [];
+    const rpc = t.createRpc((s) => sent.push(JSON.parse(s)), { onNotification: (m) => notes.push(m.method) });
+    const got = rpc.request("ping", {});
+    rpc.feed('{"id":1,"res'); rpc.feed('ult":{"ok":true}}\n{"method":"a/b","params":{}}\n{"id":"s1","method":"item/commandExecution/requestApproval","params":{}}\n');
+    assert.deepEqual(notes, ["a/b"]);
+    assert.deepEqual(sent.at(-1), { id: "s1", error: { code: -32601, message: "not supported by Verso" } });
+    return got.then((r) => assert.deepEqual(plain(r), { ok: true }));
+  });
+  test("MCP server names from config.toml", () => {
+    const toml = '[mcp_servers.node_repl]\ncommand = "x"\n[mcp_servers.node_repl.env]\nA = "1"\n  [mcp_servers.academic-search]\n[features]\n';
+    assert.deepEqual(plain(t.codexMcpServerNames(toml)), ["node_repl", "academic-search"]);
+  });
+  test("lite mode switches off the user's MCP servers", async () => {
+    const fake = fakeCodex();
+    const z = { ...zotero, File: { ...zotero.File, getContentsAsync: async () => "[mcp_servers.node_repl]\ncommand='x'\n" } };
+    const { t: x } = track(load({ Subprocess: fake.Subprocess, zotero: z, prefs: { codexPath: "/fake/codex", cliUseSystemProxy: false, codexLite: true } }));
+    await x.codexTurn("S", "hi");
+    assert.ok(fake.log.spawns[0].join(" ").includes("-c mcp_servers.node_repl.enabled=false"));
+  });
 });

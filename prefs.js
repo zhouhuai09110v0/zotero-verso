@@ -45,3 +45,4 @@ pref("extensions.zotero.clitrans.qaPageContext", true);
 pref("extensions.zotero.clitrans.qaVision", true);
 pref("extensions.zotero.clitrans.paraVisionFormulas", true);
 pref("extensions.zotero.clitrans.paraAcrossColumns", true);
+pref("extensions.zotero.clitrans.codexAppServer", true);
