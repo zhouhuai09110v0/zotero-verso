@@ -266,9 +266,57 @@
     if (model) a.push("--model", model);
     return a;
   }
-  async function callClaude(system, user) {
+  /** Pure: follows Claude Code's --output-format stream-json; onDelta(textSoFar) as the answer is written. */
+  function claudeStreamParser(onDelta) {
+    let buf = "", text = "", result = null;
+    const handle = (d) => {
+      if (d && d.type === "stream_event" && d.event) {
+        if (d.event.type === "message_start") text = "";
+        else if (d.event.type === "content_block_delta" && d.event.delta && d.event.delta.type === "text_delta") {
+          text += d.event.delta.text || "";
+          if (onDelta) { try { onDelta(text); } catch (e) { LOG(e); } }
+        }
+      } else if (d && d.type === "result") result = d;
+    };
+    return {
+      feed(chunk) {
+        buf += chunk;
+        let k;
+        while ((k = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, k).trim();
+          buf = buf.slice(k + 1);
+          if (line) { try { handle(JSON.parse(line)); } catch (e) {} }
+        }
+      },
+      get text() { return text; },
+      get result() { return result; },
+    };
+  }
+  const CLAUDE_OPTIONAL = ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands", "--include-partial-messages"];
+  async function callClaude(system, user, { onDelta } = {}) {
     const claude = resolveTool("claude");
     if (!claude) throw new Error("找不到 Claude Code CLI，请在设置中填写路径");
+    if (onDelta && pref("claudeStream") !== false) {
+      // stream the answer: JSON events on stdout, the final text in the "result" event
+      return withCliSlot(async () => {
+        const parser = claudeStreamParser(onDelta);
+        const r = await runWithFlagFallback(
+          claude, (d) => {
+            const a = buildClaudeArgs(system, d);
+            a.splice(a.indexOf("--output-format"), 2, "--output-format", "stream-json", "--verbose");
+            if (!d.has("--include-partial-messages")) a.push("--include-partial-messages");
+            return a;
+          },
+          CLAUDE_OPTIONAL,
+          { stdin: user, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true, onOutput: (s) => parser.feed(s) },
+        );
+        parser.feed("\n");
+        const res = parser.result;
+        if (res && !res.is_error && res.result) return String(res.result).trim();
+        if (r.exitCode === 0 && parser.text.trim()) return parser.text.trim();
+        throw new Error("Claude Code 调用失败：" + ((res && res.result) || errText(r)) + await netHint(r.stderr + r.stdout + errText(r), "Claude Code（Anthropic）"));
+      });
+    }
     return withCliSlot(async () => {
       const r = await runWithFlagFallback(
         claude, (d) => buildClaudeArgs(system, d),
@@ -280,7 +328,7 @@
     });
   }
 
-  async function callClaudeVision(system, user, images) {
+  async function callClaudeVision(system, user, images, { onDelta } = {}) {
     const claude = resolveTool("claude");
     if (!claude) throw new Error("找不到 Claude Code CLI，请在设置中填写路径");
     const content = [];
@@ -292,10 +340,12 @@
         claude, (d) => {
           const a = buildClaudeArgs(system, d);
           a.splice(a.indexOf("--output-format"), 2, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose");
+          if (onDelta && !d.has("--include-partial-messages")) a.push("--include-partial-messages");
           return a;
         },
-        ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands"],
-        { stdin, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+        CLAUDE_OPTIONAL,
+        { stdin, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true,
+          onOutput: onDelta ? ((p) => (s) => p.feed(s))(claudeStreamParser(onDelta)) : undefined },
       );
       let res = null;
       for (const line of String(r.stdout || "").split("\n")) {
@@ -314,7 +364,7 @@
     return false;
   }
   function callVision(engine, system, user, images, opts) {
-    if (engine === "claude") return callClaudeVision(system, user, images);
+    if (engine === "claude") return callClaudeVision(system, user, images, opts);
     if (engine === "gemini") return callGemini(system, user, images);
     if (engine === "deepseek") return callDeepSeek(system, user, images);
     if (engine === "openai") return callOpenAI(system, user, images);
@@ -347,7 +397,7 @@
   /** opts.onDelta(textSoFar): the answer as it is being written (GPT through the app-server). */
   async function callLLM(engine, system, user, opts) {
     if (engine === "codex") return callCodex(system, user, null, opts);
-    if (engine === "claude") return callClaude(system, user);
+    if (engine === "claude") return callClaude(system, user, opts);
     if (engine === "gemini") return callGemini(system, user);
     if (engine === "deepseek") return callDeepSeek(system, user);
     if (engine === "openai") return callOpenAI(system, user);

@@ -87,7 +87,16 @@ function addToWindow(window) {
       const e = CLITrans.ENGINES[engine];
       const it = doc.createXULElement("menuitem");
       it.setAttribute("label", CLITrans.engineLabel(engine) + CLITrans.tr(e.free ? " · 免费" : e.cli ? " · 用订阅额度" : " · 用 API/CLI 额度"));
-      it.addEventListener("command", () => forSelected(window, (item) => CLITrans.translateDocument(item, window, engine)));
+      // all selected papers go into the queue at once; each shows its place in line
+      it.addEventListener("command", () => {
+        for (const item of window.ZoteroPane.getSelectedItems()) {
+          CLITrans.translateDocument(item, window, engine).catch((err) => {
+            if (err && err.cancelled) return;
+            log(err);
+            Zotero.alert(window, "Verso", String((err && err.message) || err));
+          });
+        }
+      });
       popup.append(it);
     }
   });

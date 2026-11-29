@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.11-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.12-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.11.xpi`](verso-0.9.11.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.12.xpi`](verso-0.9.12.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -379,6 +379,10 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.12**
+- Claude 的译文和问答回答也边生成边显示（设置里可关闭）；
+- 整篇翻译排队：多选条目一次加入，默认一篇一篇地翻译，后面的显示「排队中 · 前面还有 N 篇」，排队时也能取消；同时进行的篇数可在「整篇翻译」页设置。
 
 **0.9.11**
 - 标题与摘要翻译：选中多个条目 → 右键「Verso：翻译标题和摘要」，译文标题写进「其他」字段，条目列表可以加一列「译文标题」直接显示；摘要译文保存为条目下的笔记；

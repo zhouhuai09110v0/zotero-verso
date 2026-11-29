@@ -1146,9 +1146,57 @@ function createCLITrans(env) {
     if (model) a.push("--model", model);
     return a;
   }
-  async function callClaude(system, user) {
+  /** Pure: follows Claude Code's --output-format stream-json; onDelta(textSoFar) as the answer is written. */
+  function claudeStreamParser(onDelta) {
+    let buf = "", text = "", result = null;
+    const handle = (d) => {
+      if (d && d.type === "stream_event" && d.event) {
+        if (d.event.type === "message_start") text = "";
+        else if (d.event.type === "content_block_delta" && d.event.delta && d.event.delta.type === "text_delta") {
+          text += d.event.delta.text || "";
+          if (onDelta) { try { onDelta(text); } catch (e) { LOG(e); } }
+        }
+      } else if (d && d.type === "result") result = d;
+    };
+    return {
+      feed(chunk) {
+        buf += chunk;
+        let k;
+        while ((k = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, k).trim();
+          buf = buf.slice(k + 1);
+          if (line) { try { handle(JSON.parse(line)); } catch (e) {} }
+        }
+      },
+      get text() { return text; },
+      get result() { return result; },
+    };
+  }
+  const CLAUDE_OPTIONAL = ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands", "--include-partial-messages"];
+  async function callClaude(system, user, { onDelta } = {}) {
     const claude = resolveTool("claude");
     if (!claude) throw new Error("找不到 Claude Code CLI，请在设置中填写路径");
+    if (onDelta && pref("claudeStream") !== false) {
+      // stream the answer: JSON events on stdout, the final text in the "result" event
+      return withCliSlot(async () => {
+        const parser = claudeStreamParser(onDelta);
+        const r = await runWithFlagFallback(
+          claude, (d) => {
+            const a = buildClaudeArgs(system, d);
+            a.splice(a.indexOf("--output-format"), 2, "--output-format", "stream-json", "--verbose");
+            if (!d.has("--include-partial-messages")) a.push("--include-partial-messages");
+            return a;
+          },
+          CLAUDE_OPTIONAL,
+          { stdin: user, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true, onOutput: (s) => parser.feed(s) },
+        );
+        parser.feed("\n");
+        const res = parser.result;
+        if (res && !res.is_error && res.result) return String(res.result).trim();
+        if (r.exitCode === 0 && parser.text.trim()) return parser.text.trim();
+        throw new Error("Claude Code 调用失败：" + ((res && res.result) || errText(r)) + await netHint(r.stderr + r.stdout + errText(r), "Claude Code（Anthropic）"));
+      });
+    }
     return withCliSlot(async () => {
       const r = await runWithFlagFallback(
         claude, (d) => buildClaudeArgs(system, d),
@@ -1160,7 +1208,7 @@ function createCLITrans(env) {
     });
   }
 
-  async function callClaudeVision(system, user, images) {
+  async function callClaudeVision(system, user, images, { onDelta } = {}) {
     const claude = resolveTool("claude");
     if (!claude) throw new Error("找不到 Claude Code CLI，请在设置中填写路径");
     const content = [];
@@ -1172,10 +1220,12 @@ function createCLITrans(env) {
         claude, (d) => {
           const a = buildClaudeArgs(system, d);
           a.splice(a.indexOf("--output-format"), 2, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose");
+          if (onDelta && !d.has("--include-partial-messages")) a.push("--include-partial-messages");
           return a;
         },
-        ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands"],
-        { stdin, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+        CLAUDE_OPTIONAL,
+        { stdin, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true,
+          onOutput: onDelta ? ((p) => (s) => p.feed(s))(claudeStreamParser(onDelta)) : undefined },
       );
       let res = null;
       for (const line of String(r.stdout || "").split("\n")) {
@@ -1194,7 +1244,7 @@ function createCLITrans(env) {
     return false;
   }
   function callVision(engine, system, user, images, opts) {
-    if (engine === "claude") return callClaudeVision(system, user, images);
+    if (engine === "claude") return callClaudeVision(system, user, images, opts);
     if (engine === "gemini") return callGemini(system, user, images);
     if (engine === "deepseek") return callDeepSeek(system, user, images);
     if (engine === "openai") return callOpenAI(system, user, images);
@@ -1227,7 +1277,7 @@ function createCLITrans(env) {
   /** opts.onDelta(textSoFar): the answer as it is being written (GPT through the app-server). */
   async function callLLM(engine, system, user, opts) {
     if (engine === "codex") return callCodex(system, user, null, opts);
-    if (engine === "claude") return callClaude(system, user);
+    if (engine === "claude") return callClaude(system, user, opts);
     if (engine === "gemini") return callGemini(system, user);
     if (engine === "deepseek") return callDeepSeek(system, user);
     if (engine === "openai") return callOpenAI(system, user);
@@ -3238,9 +3288,27 @@ function createCLITrans(env) {
   const docJobs = new Map();
   let jobSeq = 0;
   function cancelError() { const e = new Error("已取消整篇翻译"); e.cancelled = true; return e; }
+  // ---- one whole-document translation at a time (they are CPU- and quota-heavy); the rest wait in line
+  const docQueue = [];
+  let docRunning = 0;
+  function docParallel() { return Math.max(1, Math.min(4, Number(pref("docParallel")) || 1)); }
+  function showQueue() {
+    docQueue.forEach((w, i) => { try { w.job.line.setText(tr("排队中 · 前面还有 {0} 篇", docRunning + i)); } catch (e) {} });
+  }
+  function docSlot(job) {
+    if (docRunning < docParallel() && !docQueue.length) { docRunning++; return Promise.resolve(); }
+    return new Promise((resolve, reject) => { docQueue.push({ job, resolve, reject }); showQueue(); });
+  }
+  function docSlotDone() {
+    docRunning--;
+    while (docRunning < docParallel() && docQueue.length) { const w = docQueue.shift(); docRunning++; w.resolve(); }
+    showQueue();
+  }
   function cancelJob(job) {
     if (!job || job.cancelled) return;
     job.cancelled = true;
+    const qi = docQueue.findIndex((w) => w.job === job);
+    if (qi >= 0) { docQueue.splice(qi, 1)[0].reject(cancelError()); showQueue(); }
     try { job.line.setText(tr("正在取消…")); } catch (e) {}
     try { job.proc && job.proc.kill(); } catch (e) { LOG("kill failed", e); }
   }
@@ -3307,7 +3375,12 @@ function createCLITrans(env) {
     pw.show();
     docJobs.set(job.id, job);
     wireCancelClick(pw, job);
+    let slot = false;
     try {
+      await docSlot(job);
+      slot = true;
+      if (job.cancelled) throw cancelError();
+      line.setText(tr("启动 pdf2zh_next…（首次加载模型约 10–30 秒）"));
       return await runDocJob(job, { att, input, engine, layout, outDir, pw, line, opts });
     } catch (e) {
       if (job.cancelled) {
@@ -3318,6 +3391,7 @@ function createCLITrans(env) {
     } finally {
       job.done = true;
       docJobs.delete(job.id);
+      if (slot) docSlotDone();
     }
   }
   async function runDocJob(job, { att, input, engine, layout, outDir, pw, line, opts }) {
@@ -3975,7 +4049,7 @@ function createCLITrans(env) {
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

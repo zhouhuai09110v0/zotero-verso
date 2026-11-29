@@ -210,9 +210,27 @@
   const docJobs = new Map();
   let jobSeq = 0;
   function cancelError() { const e = new Error("已取消整篇翻译"); e.cancelled = true; return e; }
+  // ---- one whole-document translation at a time (they are CPU- and quota-heavy); the rest wait in line
+  const docQueue = [];
+  let docRunning = 0;
+  function docParallel() { return Math.max(1, Math.min(4, Number(pref("docParallel")) || 1)); }
+  function showQueue() {
+    docQueue.forEach((w, i) => { try { w.job.line.setText(tr("排队中 · 前面还有 {0} 篇", docRunning + i)); } catch (e) {} });
+  }
+  function docSlot(job) {
+    if (docRunning < docParallel() && !docQueue.length) { docRunning++; return Promise.resolve(); }
+    return new Promise((resolve, reject) => { docQueue.push({ job, resolve, reject }); showQueue(); });
+  }
+  function docSlotDone() {
+    docRunning--;
+    while (docRunning < docParallel() && docQueue.length) { const w = docQueue.shift(); docRunning++; w.resolve(); }
+    showQueue();
+  }
   function cancelJob(job) {
     if (!job || job.cancelled) return;
     job.cancelled = true;
+    const qi = docQueue.findIndex((w) => w.job === job);
+    if (qi >= 0) { docQueue.splice(qi, 1)[0].reject(cancelError()); showQueue(); }
     try { job.line.setText(tr("正在取消…")); } catch (e) {}
     try { job.proc && job.proc.kill(); } catch (e) { LOG("kill failed", e); }
   }
@@ -279,7 +297,12 @@
     pw.show();
     docJobs.set(job.id, job);
     wireCancelClick(pw, job);
+    let slot = false;
     try {
+      await docSlot(job);
+      slot = true;
+      if (job.cancelled) throw cancelError();
+      line.setText(tr("启动 pdf2zh_next…（首次加载模型约 10–30 秒）"));
       return await runDocJob(job, { att, input, engine, layout, outDir, pw, line, opts });
     } catch (e) {
       if (job.cancelled) {
@@ -290,6 +313,7 @@
     } finally {
       job.done = true;
       docJobs.delete(job.id);
+      if (slot) docSlotDone();
     }
   }
   async function runDocJob(job, { att, input, engine, layout, outDir, pw, line, opts }) {

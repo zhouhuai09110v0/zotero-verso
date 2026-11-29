@@ -688,3 +688,61 @@ describe("titles, abstracts and glossary terms", () => {
     assert.deepEqual(plain(await x.translateItemMetadata(item, "google")), { title: false, abstract: false }); // already done
   });
 });
+
+describe("Claude streaming and the document queue", () => {
+  const events = [
+    { type: "system", subtype: "init" },
+    { type: "stream_event", event: { type: "message_start" } },
+    { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "当零" } } },
+    { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "售商竞争" } } },
+    { type: "stream_event", event: { type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "{}" } } },
+    { type: "stream_event", event: { type: "message_stop" } },
+    { type: "result", subtype: "success", is_error: false, result: "当零售商竞争激烈时。" },
+  ].map((e) => JSON.stringify(e) + "\n").join("");
+  test("the stream parser follows text deltas across arbitrary chunks", () => {
+    const seen = [];
+    const p = t.claudeStreamParser((s) => seen.push(s));
+    for (let i = 0; i < events.length; i += 7) p.feed(events.slice(i, i + 7));
+    assert.deepEqual(seen, ["当零", "当零售商竞争"]);
+    assert.equal(p.result.result, "当零售商竞争激烈时。");
+  });
+  test("callClaude streams through Claude Code's stream-json output", async () => {
+    const spawned = [];
+    const enc = new TextEncoder();
+    const Subprocess = { call: async ({ arguments: args }) => {
+      spawned.push(args);
+      const chunks = [enc.encode(events.slice(0, 120)), enc.encode(events.slice(120))];
+      return { stdin: { write: async () => {}, close: async () => {} }, stdout: { read: async () => chunks.shift() || new Uint8Array(0) },
+        stderr: { read: async () => new Uint8Array(0) }, wait: async () => ({ exitCode: 0 }), kill() {} };
+    } };
+    const zotero = { File: { pathToFile: () => ({ exists: () => true }) }, getTempDirectory: () => ({ path: "/tmp" }) };
+    const { t: x } = load({ Subprocess, zotero, prefs: { claudePath: "/fake/claude", cliUseSystemProxy: false } });
+    const seen = [];
+    assert.equal(await x.callClaude("SYS", "hello", { onDelta: (s) => seen.push(s) }), "当零售商竞争激烈时。");
+    assert.deepEqual(seen, ["当零", "当零售商竞争"]);
+    const a = spawned[0];
+    assert.equal(a[a.indexOf("--output-format") + 1], "stream-json");
+    assert.ok(a.includes("--include-partial-messages") && a.includes("--verbose"));
+    // without a listener the plain text output is used, as before
+    spawned.length = 0;
+    await x.callClaude("SYS", "hello").catch(() => {});
+    assert.equal(spawned[0][spawned[0].indexOf("--output-format") + 1], "text");
+  });
+  test("whole-document jobs wait in line, one at a time by default", async () => {
+    const { t: x } = load();
+    const order = [];
+    const job = (n) => ({ id: n, line: { setText: (s) => order.push(n + ":" + s) } });
+    await x.docSlot(job(1));                        // runs at once
+    const second = x.docSlot(job(2)).then(() => order.push("2 starts"));
+    const third = x.docSlot(job(3)).then(() => order.push("3 starts"));
+    assert.equal(x.docQueueLength(), 2);
+    assert.ok(order.includes("2:排队中 · 前面还有 1 篇") && order.includes("3:排队中 · 前面还有 2 篇"), order.join(" | "));
+    x.docSlotDone();                                // 1 finished
+    await second;
+    assert.equal(x.docQueueLength(), 1);
+    x.docSlotDone();
+    await third;
+    assert.ok(order.indexOf("2 starts") < order.indexOf("3 starts"));
+    x.docSlotDone();
+  });
+});

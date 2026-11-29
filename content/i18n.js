@@ -364,4 +364,9 @@ var VERSO_EN = {
   "把这 {0} 个术语加入术语表？之后可以在设置 →「术语与 MCP」里修改。\n\n{1}": "Add these {0} terms to the glossary? You can edit them later under Settings → Glossary & MCP.\n\n{1}",
   "Verso：翻译标题和摘要": "Verso: Translate titles & abstracts",
   "Verso：从这篇提取术语（加入术语表）": "Verso: Extract terms (to the glossary)",
+  // ---- queue
+  "排队中 · 前面还有 {0} 篇": "Queued · {0} ahead",
+  "同时进行的整篇翻译": "Parallel document translations",
+  "Claude 边生成边显示": "Show Claude answers as they are written",
+  "多选条目整篇翻译时依次排队；同时运行太多会占满 CPU 和额度。": "Several selected papers wait in line; running many at once uses up CPU and quota.",
 };
