@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { ROOT, read, defaultPrefs } from "./helpers/load.mjs";
-import { sha256, readZipEntry, xpiName, ADDON_ID, REPO } from "../scripts/lib.mjs";
+import { sha256, readZipEntry, xpiName, ADDON_ID, REPO, buildCore, CORE_OUT } from "../scripts/lib.mjs";
 
 const manifest = JSON.parse(read("manifest.json"));
 const updates = JSON.parse(read("update.json")).addons[ADDON_ID].updates;
@@ -62,6 +62,9 @@ describe("code ↔ settings", () => {
     }
     const missing = [...used].filter((k) => !HIDDEN.has(k) && !(("clitrans." + k) in defaults));
     assert.deepEqual(missing, []);
+  });
+  test("content/clitrans.js is built from src/core (run node scripts/build.mjs)", () => {
+    assert.ok(read(CORE_OUT) === buildCore(), "content/clitrans.js differs from src/core — run node scripts/build.mjs");
   });
   test("scripts compile", () => {
     for (const f of ["bootstrap.js", "content/clitrans.js", "content/preferences.js", "prefs.js"])

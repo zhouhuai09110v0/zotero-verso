@@ -17,10 +17,12 @@ export function defaultPrefs() {
 }
 
 /** A fresh module instance. `prefs` overrides defaults; `isWin` / `isMac` pick the platform. */
-export function load({ prefs = {}, isWin = false, isMac = true, version = "0.0.0-test", services = {}, globals = {}, Subprocess = null, zotero = {} } = {}) {
+export const EN = (() => { const c = { }; vm.runInNewContext(read("content/i18n.js"), c); return c.VERSO_EN; })();
+
+export function load({ prefs = {}, isWin = false, isMac = true, version = "0.0.0-test", services = {}, globals = {}, Subprocess = null, zotero = {}, locale = "zh-CN" } = {}) {
   const store = Object.assign(defaultPrefs(), Object.fromEntries(Object.entries(prefs).map(([k, v]) => ["clitrans." + k, v])));
   const Zotero = {
-    isWin, isMac,
+    isWin, isMac, locale,
     debug() {},
     Prefs: { get: (k) => store[k], set: (k, v) => { store[k] = v; } },
     ...zotero,
@@ -29,7 +31,7 @@ export function load({ prefs = {}, isWin = false, isMac = true, version = "0.0.0
   vm.runInContext(read("content/clitrans.js"), ctx, { filename: "content/clitrans.js" });
   const mod = ctx.createCLITrans({
     Zotero, Subprocess, setTimeout, clearTimeout,
-    Services: { env: { get: () => "" }, ...services }, rootURI: "file:///verso/", pluginID: "clitranslate@lisusu.local", version,
+    Services: { env: { get: () => "" }, ...services }, rootURI: "file:///verso/", pluginID: "clitranslate@lisusu.local", version, i18n: EN,
   });
   return { mod, t: mod._t, store };
 }

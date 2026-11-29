@@ -12,7 +12,8 @@ async function startup({ id, version, rootURI }) {
   Services.scriptloader.loadSubScript(rootURI + "content/clitrans.js", scope);
   const { Subprocess } = ChromeUtils.importESModule("resource://gre/modules/Subprocess.sys.mjs");
   const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
-  CLITrans = scope.createCLITrans({ Zotero, Subprocess, setTimeout, clearTimeout, Services, rootURI, pluginID: id, version });
+  Services.scriptloader.loadSubScript(rootURI + "content/i18n.js", scope);
+  CLITrans = scope.createCLITrans({ Zotero, Subprocess, setTimeout, clearTimeout, Services, rootURI, pluginID: id, version, i18n: scope.VERSO_EN });
   Zotero.CLITrans = CLITrans;
 
   CLITrans.ensureTokens();
@@ -71,19 +72,19 @@ function addToWindow(window) {
   // ---- 整篇翻译: pick an engine; uses the layout chosen under 「Verso：排版」
   const mi = doc.createXULElement("menu");
   mi.id = "clitrans-doc-translate";
-  mi.setAttribute("label", "Verso：整篇翻译（保留排版）");
+  mi.setAttribute("label", CLITrans.tr("Verso：整篇翻译（保留排版）"));
   const popup = doc.createXULElement("menupopup");
   popup.addEventListener("popupshowing", (ev) => {
     if (ev.target !== popup) return;
     popup.replaceChildren();
     const head = doc.createXULElement("menuitem");
-    head.setAttribute("label", "当前排版：" + CLITrans.LAYOUTS[CLITrans.docLayout()].label);
+    head.setAttribute("label", CLITrans.tr("当前排版：{0}", CLITrans.tr(CLITrans.LAYOUTS[CLITrans.docLayout()].label)));
     head.setAttribute("disabled", "true");
     popup.append(head, doc.createXULElement("menuseparator"));
     for (const engine of Object.keys(CLITrans.ENGINES)) {
       const e = CLITrans.ENGINES[engine];
       const it = doc.createXULElement("menuitem");
-      it.setAttribute("label", CLITrans.engineLabel(engine) + (e.free ? " · 免费" : e.cli ? " · 用订阅额度" : " · 用 API/CLI 额度"));
+      it.setAttribute("label", CLITrans.engineLabel(engine) + CLITrans.tr(e.free ? " · 免费" : e.cli ? " · 用订阅额度" : " · 用 API/CLI 额度"));
       it.addEventListener("command", () => forSelected(window, (item) => CLITrans.translateDocument(item, window, engine)));
       popup.append(it);
     }
@@ -93,7 +94,7 @@ function addToWindow(window) {
   // ---- 排版: choose the default layout, or rebuild a layout from an existing translation
   const ml = doc.createXULElement("menu");
   ml.id = "clitrans-doc-layout";
-  ml.setAttribute("label", "Verso：排版");
+  ml.setAttribute("label", CLITrans.tr("Verso：排版"));
   const lpopup = doc.createXULElement("menupopup");
   lpopup.addEventListener("popupshowing", (ev) => {
     if (ev.target !== lpopup) return;
@@ -102,14 +103,14 @@ function addToWindow(window) {
     for (const [k, l] of Object.entries(CLITrans.LAYOUTS)) {
       const it = doc.createXULElement("menuitem");
       it.setAttribute("type", "radio");
-      it.setAttribute("label", l.label);
+      it.setAttribute("label", CLITrans.tr(l.label));
       if (k === cur) it.setAttribute("checked", "true");
       it.addEventListener("command", () => Zotero.Prefs.set("clitrans.docLayout", k));
       lpopup.append(it);
     }
     lpopup.append(doc.createXULElement("menuseparator"));
     const re = doc.createXULElement("menuitem");
-    re.setAttribute("label", "按当前排版重新生成（已译段落不重复翻译）");
+    re.setAttribute("label", CLITrans.tr("按当前排版重新生成（已译段落不重复翻译）"));
     re.addEventListener("command", () => forSelected(window, (item) => CLITrans.relayoutDocument(item, window)));
     lpopup.append(re);
   });
@@ -118,20 +119,19 @@ function addToWindow(window) {
   // ---- 取消整篇翻译: only shown while one is running
   const mc = doc.createXULElement("menuitem");
   mc.id = "clitrans-doc-cancel";
-  mc.setAttribute("label", "Verso：取消整篇翻译");
+  mc.setAttribute("label", CLITrans.tr("Verso：取消整篇翻译"));
   mc.hidden = true;
   mc.addEventListener("command", () => {
     const jobs = CLITrans.runningDocJobs();
     if (!jobs.length) return;
     const names = jobs.map((j) => "· " + j.title).join("\n");
-    if (Services.prompt.confirm(window, "Verso", "取消正在进行的整篇翻译？\n" + names +
-      "\n\n已经翻译好的段落会保存在本地缓存里，下次重新翻译不会重复消耗额度。")) CLITrans.cancelDocJobs();
+    if (Services.prompt.confirm(window, "Verso", CLITrans.tr("取消正在进行的整篇翻译？\n{0}\n\n已经翻译好的段落会保存在本地缓存里，下次重新翻译不会重复消耗额度。", names))) CLITrans.cancelDocJobs();
   });
   menu.addEventListener("popupshowing", (ev) => {
     if (ev.target !== menu) return;
     const n = CLITrans ? CLITrans.runningDocJobs().length : 0;
     mc.hidden = !n;
-    mc.setAttribute("label", n > 1 ? "Verso：取消整篇翻译（" + n + " 个）" : "Verso：取消整篇翻译");
+    mc.setAttribute("label", n > 1 ? CLITrans.tr("Verso：取消整篇翻译（{0} 个）", n) : CLITrans.tr("Verso：取消整篇翻译"));
   });
 
   menu.append(sep, mi, ml, mc);

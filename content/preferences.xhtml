@@ -7,180 +7,227 @@
     #clitrans-prefs pre { white-space:pre-wrap; word-break:break-all; font-size:12px; padding:6px; border-radius:6px; background:rgba(128,128,128,.12); max-height:200px; overflow:auto; user-select:text; }
     #clitrans-prefs textarea { width:100%; min-height:110px; font-family:monospace; font-size:12px; }
     #clitrans-prefs h2 { font-size:14px; margin:10px 0 4px; }
+    #clitrans-prefs tabpanel { padding:6px 2px; }
+    #clitrans-prefs tabpanels { background:transparent; border:none; }
+    #clitrans-prefs, #clitrans-prefs tabbox, #clitrans-prefs tabpanels, #clitrans-prefs tabpanel, #clitrans-prefs tabpanel > groupbox { min-width: 0; max-width: 100%; }
+    #clitrans-prefs .row { flex-wrap: wrap; }
+    #clitrans-prefs .row > * { min-width: 0; }
+    #clitrans-prefs .row > menulist { max-width: 100%; }
+    #clitrans-prefs #clitrans-ver { white-space: nowrap; flex-shrink: 0; }
+    #clitrans-prefs .hint, #clitrans-prefs pre { min-width: 0; overflow-wrap: anywhere; }
+    #clitrans-prefs checkbox { min-width: 0; }
+    #clitrans-prefs checkbox .checkbox-label { white-space: normal; }
+    #clitrans-prefs textarea { box-sizing: border-box; max-width: 100%; }
   </html:style>
 
-  <groupbox>
-    <label><html:h2>版本与更新</html:h2></label>
-    <html:div class="row">
-      <html:span id="clitrans-ver" style="font-weight:600">Verso</html:span>
-      <button id="clitrans-upd-check" label="检查更新"/>
-      <button id="clitrans-upd-install" label="立即更新" hidden="true"/>
-      <checkbox label="每天自动检查一次（只提醒，不会自动安装）" preference="extensions.zotero.clitrans.autoCheckUpdate"/>
-    </html:div>
-    <html:div class="hint" style="margin-left:0;opacity:1;color:#D8432E;font-weight:600">⚠ 使用 VPN / 代理时，请在代理软件里打开 TUN 模式（也叫「虚拟网卡」「增强模式」）。只开「系统代理」时，GPT、Claude、Gemini 等引擎可能连不上服务器。</html:div>
-    <html:pre id="clitrans-upd-out" hidden="true"></html:pre>
-    <html:div class="hint" style="margin-left:0">更新会直接覆盖安装，设置、术语表和翻译缓存都会保留，不需要先卸载。GitHub 连不上时自动改用国内可访问的 jsDelivr 镜像。</html:div>
-  </groupbox>
+  <tabbox id="clitrans-tabbox">
+    <tabs id="clitrans-tabs">
+      <tab label="常规"/>
+      <tab label="翻译"/>
+      <tab label="引擎"/>
+      <tab label="整篇翻译"/>
+      <tab label="术语与 MCP"/>
+    </tabs>
+    <tabpanels>
+      <tabpanel orient="vertical">
+      <groupbox>
+        <label><html:h2>版本与更新</html:h2></label>
+        <html:div class="row">
+          <html:span id="clitrans-ver" style="font-weight:600">Verso</html:span>
+          <button id="clitrans-upd-check" label="检查更新"/>
+          <button id="clitrans-upd-install" label="立即更新" hidden="true"/>
+          <checkbox label="每天自动检查一次（只提醒，不会自动安装）" preference="extensions.zotero.clitrans.autoCheckUpdate"/>
+        </html:div>
+        <html:div class="hint" style="margin-left:0;opacity:1;color:#D8432E;font-weight:600">⚠ 使用 VPN / 代理时，请在代理软件里打开 TUN 模式（也叫「虚拟网卡」「增强模式」）。只开「系统代理」时，GPT、Claude、Gemini 等引擎可能连不上服务器。</html:div>
+        <html:pre id="clitrans-upd-out" hidden="true"></html:pre>
+        <html:div class="hint" style="margin-left:0">更新会直接覆盖安装，设置、术语表和翻译缓存都会保留，不需要先卸载。GitHub 连不上时自动改用国内可访问的 jsDelivr 镜像。</html:div>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>快速开始（Windows / macOS 通用）</html:h2></label>
-    <html:div class="hint" style="margin-left:0">划词翻译和 Google 免费引擎装好插件就能用。整篇翻译（保留排版的双语 PDF）需要一个本地运行环境：点下面的「一键配置翻译环境」，插件会自动安装 uv、pdf2zh_next（BabelDOC）、公式排版与文字识别组件，并下载中文字体和版面识别模型，只需一次，约 5–15 分钟（视网速）。GPT / Claude / Gemini 引擎用你本机已登录的命令行工具，没有的话「检测环境」会给出安装命令。</html:div>
-    <html:div class="row">
-      <button id="clitrans-env-check" label="检测环境"/>
-      <button id="clitrans-env-setup" label="一键配置翻译环境"/>
-      <checkbox label="使用国内镜像下载（清华 PyPI 等，国内网络推荐）" preference="extensions.zotero.clitrans.useMirror"/>
-    </html:div>
-    <html:pre id="clitrans-env-out">点「检测环境」查看本机已具备哪些组件。</html:pre>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>界面语言 · Language</html:h2></label>
+        <html:div class="row"><html:span class="k">界面语言</html:span>
+          <menulist id="clitrans-ui-lang" preference="extensions.zotero.clitrans.uiLanguage"><menupopup>
+            <menuitem label="跟随 Zotero · Auto" value="auto"/><menuitem label="中文" value="zh"/><menuitem label="English" value="en"/>
+          </menupopup></menulist></html:div>
+        <html:div class="hint">改变后重新打开设置页、新打开的文献即生效。</html:div>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>划词翻译</html:h2></label>
-    <html:div class="row"><html:span class="k">目标语言（Google 代码）</html:span>
-      <html:input type="text" preference="extensions.zotero.clitrans.targetLang"/></html:div>
-    <html:div class="row"><html:span class="k">目标语言（给大模型）</html:span>
-      <html:input type="text" preference="extensions.zotero.clitrans.targetLangName"/></html:div>
-    <html:div class="row"><html:span class="k">默认引擎</html:span>
-      <menulist preference="extensions.zotero.clitrans.defaultEngine"><menupopup>
-        <menuitem label="Google（免费）" value="google"/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/>
-      </menupopup></menulist></html:div>
-    <checkbox label="选中文字后自动用默认引擎翻译（建议默认引擎设为免费引擎）" preference="extensions.zotero.clitrans.autoTranslate"/>
-    <html:div class="row"><html:span class="k">笔记标题</html:span>
-      <html:input type="text" preference="extensions.zotero.clitrans.noteTitle"/></html:div>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>快速开始（Windows / macOS 通用）</html:h2></label>
+        <html:div class="hint" style="margin-left:0">划词翻译和 Google 免费引擎装好插件就能用。整篇翻译（保留排版的双语 PDF）需要一个本地运行环境：点下面的「一键配置翻译环境」，插件会自动安装 uv、pdf2zh_next（BabelDOC）、公式排版与文字识别组件，并下载中文字体和版面识别模型，只需一次，约 5–15 分钟（视网速）。GPT / Claude / Gemini 引擎用你本机已登录的命令行工具，没有的话「检测环境」会给出安装命令。</html:div>
+        <html:div class="row">
+          <button id="clitrans-env-check" label="检测环境"/>
+          <button id="clitrans-env-setup" label="一键配置翻译环境"/>
+          <checkbox label="使用国内镜像下载（清华 PyPI 等，国内网络推荐）" preference="extensions.zotero.clitrans.useMirror"/>
+        </html:div>
+        <html:pre id="clitrans-env-out">点「检测环境」查看本机已具备哪些组件。</html:pre>
+      </groupbox>
+      </tabpanel>
+      <tabpanel orient="vertical">
+      <groupbox>
+        <label><html:h2>划词翻译</html:h2></label>
+        <html:div class="row"><html:span class="k">目标语言（Google 代码）</html:span>
+          <html:input type="text" preference="extensions.zotero.clitrans.targetLang"/></html:div>
+        <html:div class="row"><html:span class="k">目标语言（给大模型）</html:span>
+          <html:input type="text" preference="extensions.zotero.clitrans.targetLangName"/></html:div>
+        <html:div class="row"><html:span class="k">默认引擎</html:span>
+          <menulist preference="extensions.zotero.clitrans.defaultEngine"><menupopup>
+            <menuitem label="Google（免费）" value="google"/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/>
+          </menupopup></menulist></html:div>
+        <checkbox label="选中文字后自动用默认引擎翻译（建议默认引擎设为免费引擎）" preference="extensions.zotero.clitrans.autoTranslate"/>
+        <html:div class="row"><html:span class="k">笔记标题</html:span>
+          <html:input type="text" preference="extensions.zotero.clitrans.noteTitle"/></html:div>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>段落翻译（按住快捷键点击段落）</html:h2></label>
-    <html:div class="row"><html:span class="k">快捷键</html:span>
-      <menulist preference="extensions.zotero.clitrans.paraModifier"><menupopup>
-        <menuitem label="⌥ Option / Alt + 点击（推荐）" value="alt"/><menuitem label="⌃ Control + 点击" value="ctrl"/><menuitem label="⌘ Command / Win + 点击" value="meta"/><menuitem label="⇧ Shift + 点击" value="shift"/><menuitem label="关闭" value="off"/>
-      </menupopup></menulist></html:div>
-    <html:div class="row"><html:span class="k">段落翻译引擎</html:span>
-      <menulist preference="extensions.zotero.clitrans.paraEngine"><menupopup>
-        <menuitem label="跟随默认引擎" value=""/><menuitem label="Google（免费）" value="google"/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/>
-      </menupopup></menulist></html:div>
-    <checkbox label="含公式的段落用截图翻译，译文里的公式按排版显示（GPT / Claude / Gemini / deepseek-flash；Google 仍按文字翻译）" preference="extensions.zotero.clitrans.paraVisionFormulas"/>
-    <checkbox label="段落跨栏、跨页时，自动接上另一栏 / 另一页的续文一起翻译（续文用虚线框标出）" preference="extensions.zotero.clitrans.paraAcrossColumns"/>
-    <html:div class="hint" style="margin-left:0">在 PDF 阅读器里按住快捷键点击任意一段，只翻译这一段：原文会被圈出，译文卡片显示在它正下方，可换引擎、复制、存入笔记。再点一次同一段或点 ✕ 即可收起。修改快捷键后对新打开的文献立即生效。</html:div>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>段落翻译（按住快捷键点击段落）</html:h2></label>
+        <html:div class="row"><html:span class="k">快捷键</html:span>
+          <menulist preference="extensions.zotero.clitrans.paraModifier"><menupopup>
+            <menuitem label="⌥ Option / Alt + 点击（推荐）" value="alt"/><menuitem label="⌃ Control + 点击" value="ctrl"/><menuitem label="⌘ Command / Win + 点击" value="meta"/><menuitem label="⇧ Shift + 点击" value="shift"/><menuitem label="关闭" value="off"/>
+          </menupopup></menulist></html:div>
+        <html:div class="row"><html:span class="k">段落翻译引擎</html:span>
+          <menulist preference="extensions.zotero.clitrans.paraEngine"><menupopup>
+            <menuitem label="跟随默认引擎" value=""/><menuitem label="Google（免费）" value="google"/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/>
+          </menupopup></menulist></html:div>
+        <checkbox label="含公式的段落用截图翻译，译文里的公式按排版显示（GPT / Claude / Gemini / deepseek-flash；Google 仍按文字翻译）" preference="extensions.zotero.clitrans.paraVisionFormulas"/>
+        <checkbox label="段落跨栏、跨页时，自动接上另一栏 / 另一页的续文一起翻译（续文用虚线框标出）" preference="extensions.zotero.clitrans.paraAcrossColumns"/>
+        <html:div class="hint" style="margin-left:0">在 PDF 阅读器里按住快捷键点击任意一段，只翻译这一段：原文会被圈出，译文卡片显示在它正下方，可换引擎、复制、存入笔记。再点一次同一段或点 ✕ 即可收起。修改快捷键后对新打开的文献立即生效。</html:div>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>段落问答（问 AI）</html:h2></label>
-    <checkbox label="在段落译文卡片上显示「问 AI」按钮" preference="extensions.zotero.clitrans.qaEnabled"/>
-    <html:div class="row"><html:span class="k">回答引擎</html:span>
-      <menulist preference="extensions.zotero.clitrans.qaEngine"><menupopup>
-        <menuitem label="自动（跟随段落翻译 / 默认引擎）" value=""/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/>
-      </menupopup></menulist></html:div>
-    <checkbox label="把这一页的全文一起发给模型作为上下文（回答更准，略多耗额度）" preference="extensions.zotero.clitrans.qaPageContext"/>
-    <checkbox label="问公式和图表时让模型看图（截取这一段或整页发给能看图的引擎：GPT、Claude、Gemini、deepseek-flash）" preference="extensions.zotero.clitrans.qaVision"/>
-    <html:div class="hint" style="margin-left:0">按住快捷键点击段落出现译文卡片后，点卡片上的「问 AI」：可以点「解释这一段」「公式 / 符号」等快捷问题，也可以自己输入问题并继续追问。模型会参考论文标题、摘要、这一段和它的译文（以及本页全文）作答；回答可复制或存入笔记。Google 不能用于问答。</html:div>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>段落问答（问 AI）</html:h2></label>
+        <checkbox label="在段落译文卡片上显示「问 AI」按钮" preference="extensions.zotero.clitrans.qaEnabled"/>
+        <html:div class="row"><html:span class="k">回答引擎</html:span>
+          <menulist preference="extensions.zotero.clitrans.qaEngine"><menupopup>
+            <menuitem label="自动（跟随段落翻译 / 默认引擎）" value=""/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/>
+          </menupopup></menulist></html:div>
+        <checkbox label="把这一页的全文一起发给模型作为上下文（回答更准，略多耗额度）" preference="extensions.zotero.clitrans.qaPageContext"/>
+        <checkbox label="问公式和图表时让模型看图（截取这一段或整页发给能看图的引擎：GPT、Claude、Gemini、deepseek-flash）" preference="extensions.zotero.clitrans.qaVision"/>
+        <html:div class="hint" style="margin-left:0">按住快捷键点击段落出现译文卡片后，点卡片上的「问 AI」：可以点「解释这一段」「公式 / 符号」等快捷问题，也可以自己输入问题并继续追问。模型会参考论文标题、摘要、这一段和它的译文（以及本页全文）作答；回答可复制或存入笔记。Google 不能用于问答。</html:div>
+      </groupbox>
+      </tabpanel>
+      <tabpanel orient="vertical">
+      <groupbox>
+        <label><html:h2>GPT / Claude：本机 CLI（无需 API Key）</html:h2></label>
+        <html:div class="row"><html:span class="k">Codex CLI 路径</html:span>
+          <html:input type="text" placeholder="留空自动检测" preference="extensions.zotero.clitrans.codexPath"/></html:div>
+        <html:div class="row"><html:span class="k">GPT 模型</html:span>
+          <menulist id="clitrans-codex-model" editable="true" preference="extensions.zotero.clitrans.codexModel" style="flex:1"><menupopup id="clitrans-codex-model-popup">
+            <menuitem label="gpt-6-luna" value="gpt-6-luna" description="快速、省额度（推荐翻译用）"/>
+            <menuitem label="gpt-5.6-luna" value="gpt-5.6-luna"/>
+            <menuitem label="gpt-6.1-terra" value="gpt-6.1-terra"/>
+            <menuitem label="gpt-6.1-sol" value="gpt-6.1-sol" description="能力强、耗额度多"/>
+          </menupopup></menulist>
+          <button id="clitrans-codex-models" label="读取我的模型"/></html:div>
+        <html:div class="hint">翻译属于轻量任务，推荐 gpt-6-luna（Codex 描述为"快速、经济、适合简单任务"）。点「读取我的模型」列出你账号可用的全部模型。</html:div>
+        <html:div class="row"><html:span class="k">GPT 推理强度</html:span>
+          <menulist editable="true" preference="extensions.zotero.clitrans.codexEffort"><menupopup>
+            <menuitem label="low（推荐，最快）" value="low"/><menuitem label="medium" value="medium"/><menuitem label="high" value="high"/>
+          </menupopup></menulist></html:div>
+        <checkbox label="Codex 精简模式（不加载 ~/.codex/config.toml：跳过 hooks、MCP，更快更省额度）" preference="extensions.zotero.clitrans.codexLite"/>
+        <checkbox label="GPT 边生成边显示（让 Codex 在后台常驻，第二次起明显更快；空闲 10 分钟自动退出）" preference="extensions.zotero.clitrans.codexAppServer"/>
+        <html:div class="row"><html:span class="k">Claude Code 路径</html:span>
+          <html:input type="text" placeholder="留空自动检测" preference="extensions.zotero.clitrans.claudePath"/></html:div>
+        <html:div class="row"><html:span class="k">Claude 模型</html:span>
+          <menulist editable="true" preference="extensions.zotero.clitrans.claudeModel" style="flex:1"><menupopup>
+            <menuitem label="haiku（最快、最省额度，推荐翻译用）" value="haiku"/>
+            <menuitem label="sonnet（质量更好）" value="sonnet"/>
+            <menuitem label="opus（最强、最耗额度）" value="opus"/>
+          </menupopup></menulist></html:div>
+        <checkbox label="GPT / Claude / Gemini 命令行引擎自动使用 Zotero 的系统代理" preference="extensions.zotero.clitrans.cliUseSystemProxy"/>
+        <html:div class="hint" style="margin-left:0">用 TUN 模式时开不开都可以。如果更新后命令行引擎启动失败（例如提示「系统找不到指定的路径」），可以先关掉它再测试一次。</html:div>
+        <html:div class="row"><html:span class="k">单次超时（秒）</html:span>
+          <html:input type="number" preference="extensions.zotero.clitrans.cliTimeoutSec"/></html:div>
+        <html:div class="row"><html:span class="k">最多同时运行 CLI</html:span>
+          <html:input type="number" preference="extensions.zotero.clitrans.maxParallelCli"/></html:div>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>GPT / Claude：本机 CLI（无需 API Key）</html:h2></label>
-    <html:div class="row"><html:span class="k">Codex CLI 路径</html:span>
-      <html:input type="text" placeholder="留空自动检测" preference="extensions.zotero.clitrans.codexPath"/></html:div>
-    <html:div class="row"><html:span class="k">GPT 模型</html:span>
-      <menulist id="clitrans-codex-model" editable="true" preference="extensions.zotero.clitrans.codexModel" style="flex:1"><menupopup id="clitrans-codex-model-popup">
-        <menuitem label="gpt-6-luna" value="gpt-6-luna" description="快速、省额度（推荐翻译用）"/>
-        <menuitem label="gpt-5.6-luna" value="gpt-5.6-luna"/>
-        <menuitem label="gpt-6.1-terra" value="gpt-6.1-terra"/>
-        <menuitem label="gpt-6.1-sol" value="gpt-6.1-sol" description="能力强、耗额度多"/>
-      </menupopup></menulist>
-      <button id="clitrans-codex-models" label="读取我的模型"/></html:div>
-    <html:div class="hint">翻译属于轻量任务，推荐 gpt-6-luna（Codex 描述为"快速、经济、适合简单任务"）。点「读取我的模型」列出你账号可用的全部模型。</html:div>
-    <html:div class="row"><html:span class="k">GPT 推理强度</html:span>
-      <menulist editable="true" preference="extensions.zotero.clitrans.codexEffort"><menupopup>
-        <menuitem label="low（推荐，最快）" value="low"/><menuitem label="medium" value="medium"/><menuitem label="high" value="high"/>
-      </menupopup></menulist></html:div>
-    <checkbox label="Codex 精简模式（不加载 ~/.codex/config.toml：跳过 hooks、MCP，更快更省额度）" preference="extensions.zotero.clitrans.codexLite"/>
-    <checkbox label="GPT 边生成边显示（让 Codex 在后台常驻，第二次起明显更快；空闲 10 分钟自动退出）" preference="extensions.zotero.clitrans.codexAppServer"/>
-    <html:div class="row"><html:span class="k">Claude Code 路径</html:span>
-      <html:input type="text" placeholder="留空自动检测" preference="extensions.zotero.clitrans.claudePath"/></html:div>
-    <html:div class="row"><html:span class="k">Claude 模型</html:span>
-      <menulist editable="true" preference="extensions.zotero.clitrans.claudeModel" style="flex:1"><menupopup>
-        <menuitem label="haiku（最快、最省额度，推荐翻译用）" value="haiku"/>
-        <menuitem label="sonnet（质量更好）" value="sonnet"/>
-        <menuitem label="opus（最强、最耗额度）" value="opus"/>
-      </menupopup></menulist></html:div>
-    <checkbox label="GPT / Claude / Gemini 命令行引擎自动使用 Zotero 的系统代理" preference="extensions.zotero.clitrans.cliUseSystemProxy"/>
-    <html:div class="hint" style="margin-left:0">用 TUN 模式时开不开都可以。如果更新后命令行引擎启动失败（例如提示「系统找不到指定的路径」），可以先关掉它再测试一次。</html:div>
-    <html:div class="row"><html:span class="k">单次超时（秒）</html:span>
-      <html:input type="number" preference="extensions.zotero.clitrans.cliTimeoutSec"/></html:div>
-    <html:div class="row"><html:span class="k">最多同时运行 CLI</html:span>
-      <html:input type="number" preference="extensions.zotero.clitrans.maxParallelCli"/></html:div>
-    <html:h2>Gemini</html:h2>
-    <html:div class="hint" style="margin-left:0">默认用本机已登录的 Antigravity 命令行（agy，随 Antigravity 安装），不需要 API Key；填了 API Key 则改走 Google 接口。</html:div>
-    <html:div class="row"><html:span class="k">Antigravity 模型</html:span>
-      <menulist editable="true" preference="extensions.zotero.clitrans.agyModel" style="flex:1"><menupopup>
-        <menuitem label="gemini-3.8-flash-low（最快、最省，推荐翻译用）" value="gemini-3.8-flash-low"/>
-        <menuitem label="gemini-3.8-flash-medium" value="gemini-3.8-flash-medium"/>
-        <menuitem label="gemini-3.8-flash-high（质量更好、更慢）" value="gemini-3.8-flash-high"/>
-      </menupopup></menulist></html:div>
-    <html:div class="row"><html:span class="k">agy 路径</html:span>
-      <html:input type="text" placeholder="留空自动检测（~/.local/bin/agy）" preference="extensions.zotero.clitrans.agyPath"/></html:div>
-    <html:div class="row"><html:span class="k">Gemini API Key</html:span>
-      <html:input type="password" id="clitrans-gemini-key" placeholder="在 aistudio.google.com 申请；留空则改用本机 Gemini CLI"/></html:div>
-    <html:div class="row"><html:span class="k">Gemini 模型</html:span>
-      <menulist id="clitrans-gemini-model" editable="true" preference="extensions.zotero.clitrans.geminiModel" style="flex:1"><menupopup id="clitrans-gemini-model-popup">
-        <menuitem label="gemini-3.5-flash-lite（API Key 用，最快、最省）" value="gemini-3.5-flash-lite"/>
-        <menuitem label="gemini-3.8-flash（质量更好）" value="gemini-3.8-flash"/>
-        <menuitem label="gemini-2.5-flash-lite（旧版，仍可用）" value="gemini-2.5-flash-lite"/>
-      </menupopup></menulist>
-      <button id="clitrans-gemini-models" label="读取可用模型"/></html:div>
-    <html:div class="row"><html:span class="k">Gemini CLI 路径</html:span>
-      <html:input type="text" placeholder="留空自动检测（仅在没填 API Key 时使用）" preference="extensions.zotero.clitrans.geminiPath"/></html:div>
-    <html:div class="hint">优先级：API Key ＞ Antigravity（agy）＞ Gemini CLI。API Key 加密保存在 Zotero 的密码库里（和 Zotero 同步账号的密钥在同一处），只会发给 Google。点「读取可用模型」列出这个 Key 能用的模型（需要 API Key）。</html:div>
-    <html:h2>DeepSeek</html:h2>
-    <html:div class="hint" style="margin-left:0">用 DeepSeek 官方 API，按用量付费、价格低，国内可直连（不需要 VPN）。在 platform.deepseek.com 申请 API Key 填在下面即可。</html:div>
-    <html:div class="row"><html:span class="k">DeepSeek API Key</html:span>
-      <html:input type="password" id="clitrans-deepseek-key" placeholder="sk-…（在 platform.deepseek.com 申请）"/></html:div>
-    <html:div class="row"><html:span class="k">DeepSeek 模型</html:span>
-      <menulist id="clitrans-deepseek-model" editable="true" preference="extensions.zotero.clitrans.deepseekModel" style="flex:1"><menupopup id="clitrans-deepseek-model-popup">
-        <menuitem label="deepseek-flash（推荐：快、便宜，支持看图识别公式）" value="deepseek-flash"/>
-        <menuitem label="deepseek-v4-pro（质量更好、更贵，不能看图）" value="deepseek-v4-pro"/>
-      </menupopup></menulist>
-      <button id="clitrans-deepseek-models" label="读取可用模型"/></html:div>
-    <html:div class="hint">插件会关闭 DeepSeek 的「思考模式」，翻译更快、更省钱。API Key 加密保存在 Zotero 的密码库里，只会发给 DeepSeek。DeepSeek 更新模型后，点「读取可用模型」即可看到新名称。</html:div>
-    <html:div class="row">
-      <button id="clitrans-test-google" label="测试 Google"/>
-      <button id="clitrans-test-codex" label="测试 GPT·Codex"/>
-      <button id="clitrans-test-claude" label="测试 Claude"/>
-      <button id="clitrans-test-gemini" label="测试 Gemini"/>
-      <button id="clitrans-test-deepseek" label="测试 DeepSeek"/>
-      <button id="clitrans-detect" label="检测路径"/>
-    </html:div>
-    <html:pre id="clitrans-test-out">点击上方按钮测试连接。</html:pre>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>Gemini</html:h2></label>
+        <html:div class="hint" style="margin-left:0">默认用本机已登录的 Antigravity 命令行（agy，随 Antigravity 安装），不需要 API Key；填了 API Key 则改走 Google 接口。</html:div>
+        <html:div class="row"><html:span class="k">Antigravity 模型</html:span>
+          <menulist editable="true" preference="extensions.zotero.clitrans.agyModel" style="flex:1"><menupopup>
+            <menuitem label="gemini-3.8-flash-low（最快、最省，推荐翻译用）" value="gemini-3.8-flash-low"/>
+            <menuitem label="gemini-3.8-flash-medium" value="gemini-3.8-flash-medium"/>
+            <menuitem label="gemini-3.8-flash-high（质量更好、更慢）" value="gemini-3.8-flash-high"/>
+          </menupopup></menulist></html:div>
+        <html:div class="row"><html:span class="k">agy 路径</html:span>
+          <html:input type="text" placeholder="留空自动检测（~/.local/bin/agy）" preference="extensions.zotero.clitrans.agyPath"/></html:div>
+        <html:div class="row"><html:span class="k">Gemini API Key</html:span>
+          <html:input type="password" id="clitrans-gemini-key" placeholder="在 aistudio.google.com 申请；留空则改用本机 Gemini CLI"/></html:div>
+        <html:div class="row"><html:span class="k">Gemini 模型</html:span>
+          <menulist id="clitrans-gemini-model" editable="true" preference="extensions.zotero.clitrans.geminiModel" style="flex:1"><menupopup id="clitrans-gemini-model-popup">
+            <menuitem label="gemini-3.5-flash-lite（API Key 用，最快、最省）" value="gemini-3.5-flash-lite"/>
+            <menuitem label="gemini-3.8-flash（质量更好）" value="gemini-3.8-flash"/>
+            <menuitem label="gemini-2.5-flash-lite（旧版，仍可用）" value="gemini-2.5-flash-lite"/>
+          </menupopup></menulist>
+          <button id="clitrans-gemini-models" label="读取可用模型"/></html:div>
+        <html:div class="row"><html:span class="k">Gemini CLI 路径</html:span>
+          <html:input type="text" placeholder="留空自动检测（仅在没填 API Key 时使用）" preference="extensions.zotero.clitrans.geminiPath"/></html:div>
+        <html:div class="hint">优先级：API Key ＞ Antigravity（agy）＞ Gemini CLI。API Key 加密保存在 Zotero 的密码库里（和 Zotero 同步账号的密钥在同一处），只会发给 Google。点「读取可用模型」列出这个 Key 能用的模型（需要 API Key）。</html:div>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>整篇翻译（保留排版）</html:h2></label>
-    <html:div class="row"><html:span class="k">Python 路径（可选）</html:span>
-      <html:input type="text" placeholder="留空自动检测（一键配置安装的环境）" preference="extensions.zotero.clitrans.pythonPath"/></html:div>
-    <html:div class="row"><html:span class="k">双语排版</html:span>
-      <menulist preference="extensions.zotero.clitrans.docLayout"><menupopup>
-        <menuitem label="逐段对照（每段原文下方紧接译文，推荐）" value="interleave"/><menuitem label="左右对照（左原文·右译文）" value="side"/><menuitem label="交替页（一页原文·一页译文）" value="alternate"/><menuitem label="仅译文" value="mono"/>
-      </menupopup></menulist></html:div>
-    <checkbox label="完成后自动打开生成的 PDF" preference="extensions.zotero.clitrans.openDualAfter"/>
-    <checkbox label="公式密集的段落保留原文（推导、证明等，避免上下标和公式错乱）" preference="extensions.zotero.clitrans.keepFormulaDense"/>
-    <checkbox label="参考文献列表保留原文（避免排版挤压）" preference="extensions.zotero.clitrans.skipReferences"/>
-    <checkbox label="翻译图片中的文字（关闭后图片保持原样，图注仍会翻译；更快、更省额度）" preference="extensions.zotero.clitrans.translateFigures"/>
-    <checkbox label="翻译表格内文字（实验性）" preference="extensions.zotero.clitrans.translateTables"/>
-    <checkbox label="逐段对照：含分式等复杂公式的段落让模型看图翻译，公式按 LaTeX 排版（GPT / Claude / Gemini，略多耗额度）" preference="extensions.zotero.clitrans.visionFormulas"/>
-    <html:div class="hint" style="margin-left:0">用法：在文库里右键条目 →「Verso：整篇翻译」→ 选择引擎；排版在「Verso：排版」或阅读器工具栏的「排版」按钮里切换，已翻译过的文献换排版不会重新翻译。GPT / Claude / Gemini 会把几十个段落合并成一次调用。「逐段对照」直接从原 PDF 裁切原文，每段下方紧接译文，公式和图表原样保留，图中文字（含图片里的文字，macOS 用系统文字识别，Windows 用 RapidOCR）会翻译后叠加在图的副本上；同一段落再次生成时走本地缓存，不重复消耗额度。左右对照、交替页、仅译文也用同一套处理：原文页面保持原样，译文按页排在旁边或后面，公式和图表处理与逐段对照一致。运行环境用本页顶部的「一键配置翻译环境」安装。</html:div>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>DeepSeek</html:h2></label>
+        <html:div class="hint" style="margin-left:0">用 DeepSeek 官方 API，按用量付费、价格低，国内可直连（不需要 VPN）。在 platform.deepseek.com 申请 API Key 填在下面即可。</html:div>
+        <html:div class="row"><html:span class="k">DeepSeek API Key</html:span>
+          <html:input type="password" id="clitrans-deepseek-key" placeholder="sk-…（在 platform.deepseek.com 申请）"/></html:div>
+        <html:div class="row"><html:span class="k">DeepSeek 模型</html:span>
+          <menulist id="clitrans-deepseek-model" editable="true" preference="extensions.zotero.clitrans.deepseekModel" style="flex:1"><menupopup id="clitrans-deepseek-model-popup">
+            <menuitem label="deepseek-flash（推荐：快、便宜，支持看图识别公式）" value="deepseek-flash"/>
+            <menuitem label="deepseek-v4-pro（质量更好、更贵，不能看图）" value="deepseek-v4-pro"/>
+          </menupopup></menulist>
+          <button id="clitrans-deepseek-models" label="读取可用模型"/></html:div>
+        <html:div class="hint">插件会关闭 DeepSeek 的「思考模式」，翻译更快、更省钱。API Key 加密保存在 Zotero 的密码库里，只会发给 DeepSeek。DeepSeek 更新模型后，点「读取可用模型」即可看到新名称。</html:div>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>术语表 / 学科词典</html:h2></label>
-    <html:div class="hint" style="margin-left:0">每行一条：英文 = 中文。GPT、Claude、Gemini、DeepSeek 会遵守；Google 不支持术语表。</html:div>
-    <html:textarea id="clitrans-glossary" placeholder="supply chain finance = 供应链金融&#10;bullwhip effect = 牛鞭效应&#10;reverse factoring = 反向保理"/>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>测试连接</html:h2></label>
+        <html:div class="row">
+          <button id="clitrans-test-google" label="测试 Google"/>
+          <button id="clitrans-test-codex" label="测试 GPT·Codex"/>
+          <button id="clitrans-test-claude" label="测试 Claude"/>
+          <button id="clitrans-test-gemini" label="测试 Gemini"/>
+          <button id="clitrans-test-deepseek" label="测试 DeepSeek"/>
+          <button id="clitrans-detect" label="检测路径"/>
+        </html:div>
+        <html:pre id="clitrans-test-out">点击上方按钮测试连接。</html:pre>
+      </groupbox>
+      </tabpanel>
+      <tabpanel orient="vertical">
+      <groupbox>
+        <label><html:h2>整篇翻译（保留排版）</html:h2></label>
+        <html:div class="row"><html:span class="k">Python 路径（可选）</html:span>
+          <html:input type="text" placeholder="留空自动检测（一键配置安装的环境）" preference="extensions.zotero.clitrans.pythonPath"/></html:div>
+        <html:div class="row"><html:span class="k">双语排版</html:span>
+          <menulist preference="extensions.zotero.clitrans.docLayout"><menupopup>
+            <menuitem label="逐段对照（每段原文下方紧接译文，推荐）" value="interleave"/><menuitem label="左右对照（左原文·右译文）" value="side"/><menuitem label="交替页（一页原文·一页译文）" value="alternate"/><menuitem label="仅译文" value="mono"/>
+          </menupopup></menulist></html:div>
+        <checkbox label="完成后自动打开生成的 PDF" preference="extensions.zotero.clitrans.openDualAfter"/>
+        <checkbox label="公式密集的段落保留原文（推导、证明等，避免上下标和公式错乱）" preference="extensions.zotero.clitrans.keepFormulaDense"/>
+        <checkbox label="参考文献列表保留原文（避免排版挤压）" preference="extensions.zotero.clitrans.skipReferences"/>
+        <checkbox label="翻译图片中的文字（关闭后图片保持原样，图注仍会翻译；更快、更省额度）" preference="extensions.zotero.clitrans.translateFigures"/>
+        <checkbox label="翻译表格内文字（实验性）" preference="extensions.zotero.clitrans.translateTables"/>
+        <checkbox label="逐段对照：含分式等复杂公式的段落让模型看图翻译，公式按 LaTeX 排版（GPT / Claude / Gemini，略多耗额度）" preference="extensions.zotero.clitrans.visionFormulas"/>
+        <html:div class="hint" style="margin-left:0">用法：在文库里右键条目 →「Verso：整篇翻译」→ 选择引擎；排版在「Verso：排版」或阅读器工具栏的「排版」按钮里切换，已翻译过的文献换排版不会重新翻译。GPT / Claude / Gemini 会把几十个段落合并成一次调用。「逐段对照」直接从原 PDF 裁切原文，每段下方紧接译文，公式和图表原样保留，图中文字（含图片里的文字，macOS 用系统文字识别，Windows 用 RapidOCR）会翻译后叠加在图的副本上；同一段落再次生成时走本地缓存，不重复消耗额度。左右对照、交替页、仅译文也用同一套处理：原文页面保持原样，译文按页排在旁边或后面，公式和图表处理与逐段对照一致。运行环境用「常规」页的「一键配置翻译环境」安装。</html:div>
+      </groupbox>
+      </tabpanel>
+      <tabpanel orient="vertical">
+      <groupbox>
+        <label><html:h2>术语表 / 学科词典</html:h2></label>
+        <html:div class="hint" style="margin-left:0">每行一条：英文 = 中文。GPT、Claude、Gemini、DeepSeek 会遵守；Google 不支持术语表。</html:div>
+        <html:textarea id="clitrans-glossary" placeholder="supply chain finance = 供应链金融&#10;bullwhip effect = 牛鞭效应&#10;reverse factoring = 反向保理"/>
+      </groupbox>
 
-  <groupbox>
-    <label><html:h2>给 AI 开放文献库（MCP）</html:h2></label>
-    <checkbox label="启用只读文献库 MCP（检索、元数据、全文、笔记与批注、翻译）" preference="extensions.zotero.clitrans.mcpEnabled"/>
-    <html:div class="row"><html:span class="k">MCP 访问令牌（可选）</html:span>
-      <html:input type="text" placeholder="留空=本机免令牌" preference="extensions.zotero.clitrans.mcpToken"/></html:div>
-    <html:div class="hint" style="margin-left:0">在终端运行下面的命令，把文献库接入 Claude Code / Codex：</html:div>
-    <html:pre id="clitrans-mcp-cmds"></html:pre>
-  </groupbox>
+      <groupbox>
+        <label><html:h2>给 AI 开放文献库（MCP）</html:h2></label>
+        <checkbox label="启用只读文献库 MCP（检索、元数据、全文、笔记与批注、翻译）" preference="extensions.zotero.clitrans.mcpEnabled"/>
+        <html:div class="row"><html:span class="k">MCP 访问令牌（可选）</html:span>
+          <html:input type="text" placeholder="留空=本机免令牌" preference="extensions.zotero.clitrans.mcpToken"/></html:div>
+        <html:div class="hint" style="margin-left:0">在终端运行下面的命令，把文献库接入 Claude Code / Codex：</html:div>
+        <html:pre id="clitrans-mcp-cmds"></html:pre>
+      </groupbox>
+      </tabpanel>
+    </tabpanels>
+  </tabbox>
 </vbox>

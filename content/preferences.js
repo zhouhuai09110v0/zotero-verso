@@ -11,7 +11,17 @@
     if (gl.dataset.clitransReady) return;
     gl.dataset.clitransReady = "1";
     const api = Zotero.CLITrans;
-    if (!api) { out.textContent = "插件尚未加载完成，请重新打开设置。"; return; }
+    if (!api) { out.textContent = "插件尚未加载完成，请重新打开设置。 · The plugin has not finished loading. Please reopen the settings."; return; }
+    const tr = api.tr || ((s) => s);
+    try { api.localizeTree && api.localizeTree(document.getElementById("clitrans-prefs")); } catch (e) { Zotero.logError(e); }
+
+    // ---- tabs: reopen on the tab used last
+    const tabbox = document.getElementById("clitrans-tabbox");
+    try {
+      const last = Number(Zotero.Prefs.get("clitrans.prefsTab")) || 0;
+      if (tabbox && last > 0 && last < tabbox.tabs.itemCount) tabbox.selectedIndex = last;
+      tabbox.addEventListener("select", () => Zotero.Prefs.set("clitrans.prefsTab", tabbox.selectedIndex));
+    } catch (e) { Zotero.logError(e); }
 
     // glossary textarea is bound manually
     gl.value = Zotero.Prefs.get("clitrans.glossary") || "";
@@ -27,15 +37,15 @@
     let found = null;
     updBtn.addEventListener("command", async () => {
       updBtn.disabled = true; insBtn.hidden = true; found = null;
-      say("正在检查更新…");
+      say(tr("正在检查更新…"));
       try {
         const info = await api.checkForUpdate();
         if (info.available) {
           found = info;
           insBtn.hidden = false;
-          say("发现新版本 " + info.latest + "（当前 " + info.current + "，来源：" + info.source + "）。\n点「立即更新」直接覆盖安装，不用卸载。\n更新内容：" + info.notes);
+          say(tr("发现新版本 {0}（当前 {1}，来源：{2}）。\n点「立即更新」直接覆盖安装，不用卸载。\n更新内容：{3}", info.latest, info.current, info.source, info.notes));
         } else {
-          say("已是最新版本 " + info.current + "（来源：" + info.source + "）。");
+          say(tr("已是最新版本 {0}（来源：{1}）。", info.current, info.source));
         }
       } catch (e) { say("⚠️ " + ((e && e.message) || e)); }
       finally { updBtn.disabled = false; }
@@ -43,11 +53,11 @@
     insBtn.addEventListener("command", async () => {
       if (!found) return;
       insBtn.disabled = true; updBtn.disabled = true;
-      say("正在下载 " + found.latest + "…");
+      say(tr("正在下载 {0}…", found.latest));
       try {
-        const r = await api.installUpdate(found, (src, f) => say("正在从 " + src + " 下载 " + found.latest + "… " + Math.round(f * 100) + "%"));
+        const r = await api.installUpdate(found, (src, f) => say(tr("正在从 {0} 下载 {1}… {2}%", src, found.latest, Math.round(f * 100))));
         insBtn.hidden = true;
-        say("✓ 已更新到 " + r.version + "（来源：" + r.source + "）。新版本已生效；关闭并重新打开设置页即可看到新的选项。");
+        say(tr("✓ 已更新到 {0}（来源：{1}）。新版本已生效；关闭并重新打开设置页即可看到新的选项。", r.version, r.source));
       } catch (e) { say("⚠️ " + ((e && e.message) || e)); insBtn.disabled = false; }
       finally { updBtn.disabled = false; }
     });
@@ -55,13 +65,13 @@
     const showSetup = () => {
       const s = api.describeSetup();
       document.getElementById("clitrans-mcp-cmds").textContent =
-        "# Claude Code\n" + s.claudeMcpCmd + "\n\n# Codex\n" + s.codexMcpCmd + "\n\nMCP 地址：" + s.mcp;
+        "# Claude Code\n" + s.claudeMcpCmd + "\n\n# Codex\n" + s.codexMcpCmd + "\n\n" + tr("MCP 地址：") + s.mcp;
       return s;
     };
     showSetup();
 
     const test = (engine) => async () => {
-      out.textContent = api.ENGINES[engine].label + " 测试中…";
+      out.textContent = tr("{0} 测试中…", api.ENGINES[engine].label);
       try { out.textContent = await api.selfTest(engine); }
       catch (e) { out.textContent = "⚠️ " + ((e && e.message) || e); }
     };
@@ -76,7 +86,7 @@
       if (!input) continue;
       input.value = api.getSecret(name);
       let timer = null;
-      const save = () => { clearTimeout(timer); timer = null; api.setSecret(name, input.value).catch((e) => { out.textContent = "⚠️ API Key 保存失败：" + ((e && e.message) || e); }); };
+      const save = () => { clearTimeout(timer); timer = null; api.setSecret(name, input.value).catch((e) => { out.textContent = tr("⚠️ API Key 保存失败：") + ((e && e.message) || e); }); };
       input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(save, 500); });
       input.addEventListener("change", save);
       window.addEventListener("unload", () => { if (timer) save(); });
@@ -84,7 +94,7 @@
 
     // ---- model lists from the engine itself
     const fillModels = (engine, title, load) => async () => {
-      out.textContent = "读取 " + title + " 模型列表…";
+      out.textContent = tr("读取 {0} 模型列表…", title);
       try {
         const models = await load();
         const ml = document.getElementById("clitrans-" + engine + "-model");
@@ -99,7 +109,7 @@
           popup.append(it);
         }
         ml.value = keep;
-        out.textContent = "你的 " + title + " 可用模型（点模型框右侧箭头选择）：\n" +
+        out.textContent = tr("你的 {0} 可用模型（点模型框右侧箭头选择）：\n", title) +
           models.map((m) => "• " + m.id + (m.description ? " — " + m.description : "")).join("\n");
       } catch (e) { out.textContent = "⚠️ " + ((e && e.message) || e); }
     };
@@ -110,7 +120,7 @@
     let busy = false;
     document.getElementById("clitrans-env-check").addEventListener("command", async () => {
       if (busy) return;
-      envOut.textContent = "检测中…";
+      envOut.textContent = tr("检测中…");
       try { envOut.textContent = await api.checkEnvironment(); }
       catch (e) { envOut.textContent = "⚠️ " + ((e && e.message) || e); }
     });
@@ -130,17 +140,17 @@
         log("\n" + await api.checkEnvironment());
       } catch (e) {
         const msg = String((e && e.message) || e);
-        log("\n⚠️ 配置中断：" + msg + "\n可以再点一次「一键配置翻译环境」继续（已装好的部分会跳过）。" +
-          (/代理/.test(msg) ? "" : "网络慢时勾选「使用国内镜像」。"));
+        log(tr("\n⚠️ 配置中断：{0}\n可以再点一次「一键配置翻译环境」继续（已装好的部分会跳过）。", msg) +
+          (/代理/.test(msg) ? "" : tr("网络慢时勾选「使用国内镜像」。")));
       } finally { busy = false; btn.disabled = false; }
     });
     document.getElementById("clitrans-detect").addEventListener("command", () => {
       const s = showSetup();
       out.textContent =
-        "Codex：" + (s.codex || "未找到") + "\nClaude Code：" + (s.claude || "未找到") +
-        "\nGemini：" + (s.gemini || "未配置（填 API Key 或安装 Gemini CLI）") +
-        "\nDeepSeek：" + (s.deepseek || "未配置（填 DeepSeek API Key）") +
-        "\npdf2zh_next：" + (s.pdf2zh || "未找到") + "\n本地接口：" + s.bridge;
+        "Codex: " + (s.codex || tr("未找到")) + "\nClaude Code: " + (s.claude || tr("未找到")) +
+        "\nGemini: " + (s.gemini || tr("未配置（填 API Key 或安装 Gemini CLI）")) +
+        "\nDeepSeek: " + (s.deepseek || tr("未配置（填 DeepSeek API Key）")) +
+        "\npdf2zh_next: " + (s.pdf2zh || tr("未找到")) + "\n" + tr("本地接口：") + s.bridge;
     });
   }
   init();

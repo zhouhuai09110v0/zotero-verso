@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.7-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.8-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.7.xpi`](verso-0.9.7.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.8.xpi`](verso-0.9.8.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -340,6 +340,8 @@ Verso 就是原来的「智译 CLI Translate」，0.7.0 起更名并更换了图
 
 面向维护者。只需要 Node.js 22+ 和 git；装了 Python 3 会顺带跑 Python 测试。插件本身没有任何 npm 依赖。
 
+核心模块按功能分成 `src/core/` 下的 13 个文件（设置、引擎、进程、翻译、问答、卡片、段落、整篇翻译、更新等），`node scripts/build.mjs` 把它们拼成插件实际加载的 `content/clitrans.js`（测试和发布脚本会自动构建并检查二者一致）。界面英文在 `content/i18n.js`：以中文原文为键，测试会检查设置页和代码里每条界面文字都有英文。
+
 ```bash
 node scripts/release.mjs test      # 全部单元测试（Node + Python）
 node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由当前源码打包
@@ -358,6 +360,11 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.8**
+- 设置页分成「常规 / 翻译 / 引擎 / 整篇翻译 / 术语与 MCP」五个标签，重新打开时回到上次的标签；Zotero 设置里的搜索仍能找到所有选项；
+- 新增英文界面：设置页、右键菜单、译文卡片、问答、进度窗口与更新提醒都有英文，默认跟随 Zotero 的语言，也可以在「常规」里手动选择（详细的错误说明和环境检测报告暂时仍为中文）；
+- 核心代码按功能拆分成多个源文件，便于维护（插件行为不变）。
 
 **0.9.7**
 - GPT（Codex）的译文和问答回答边生成边显示，不用等整段写完：插件让 Codex 在后台常驻，第二次起少了每次约 1.5 秒的启动时间，空闲 10 分钟或关闭 Zotero 时自动退出；

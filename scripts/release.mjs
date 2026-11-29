@@ -49,6 +49,7 @@ function python() {
   return null;
 }
 function runTests({ brief = false } = {}) {
+  run(process.execPath, [rel("scripts", "build.mjs")], { quiet: true });
   say("▸ Node tests");
   run(process.execPath, ["--test", ...(brief ? ["--test-reporter=dot"] : []), "tests/*.test.mjs"]);
   const py = python();
