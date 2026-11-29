@@ -16,7 +16,7 @@
     const meta = [tr("AI 问答"), engineLabel, pageLabel ? "p. " + pageLabel : ""].filter(Boolean).join(" · ");
     return "<blockquote><p>" + escapeHTML(source) + "</p></blockquote>" +
       "<p><strong>" + tr("问：") + "</strong>" + escapeHTML(question) + "</p>" +
-      "<p><strong>" + tr("答：") + "</strong>" + escapeHTML(answer).replace(/\n/g, "<br/>") + "</p>" +
+      "<p><strong>" + tr("答：") + "</strong></p>" + markdownToNoteHTML(answer) +
       '<p><span style="color:#888">— ' + escapeHTML(meta) + "</span></p><hr/>";
   }
   async function saveQAToNote({ attachmentID, source, question, answer, engine, pageLabel }) {
@@ -364,3 +364,168 @@
     return { root, ask, focus: () => { try { input.focus(); } catch (e) {} } };
   }
 
+
+  // ------------------------------------------------ one-click summary: a structured reading note
+  /** Pure */
+  function summaryPrompt(langName) {
+    const lang = langName || "简体中文";
+    return "You are a research assistant. Read the paper below and write a structured reading summary in " + lang +
+      " for a researcher deciding whether and how to use it. Use exactly these Markdown sections, each a \"## \" heading " +
+      "translated into " + lang + ": One-sentence summary; Research question; Data and method; Key findings (bullet points, " +
+      "with the key numbers when the paper gives them); Contributions; Limitations; How this could be used (ideas for related " +
+      "research). At most about 500 words in total. Write formulas in LaTeX ($…$). Only state what the paper says; if " +
+      "something is not in the text, say so instead of guessing. No preamble, no closing remarks.";
+  }
+  /** Pure: Markdown from a model → note HTML (headings, lists, bold, code, paragraphs, LaTeX). Model text is
+   *  escaped. Math uses the note editor's own format, so Zotero renders it: <span class="math">$…$</span>,
+   *  and <pre class="math">$$…$$</pre> for an equation on its own line. */
+  function markdownToNoteHTML(md) {
+    const styled = (s) => escapeHTML(s).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+    const inline = (s) => splitMath(String(s)).map((x) => (x.t === "text" ? styled(x.v) : '<span class="math">$' + escapeHTML(x.v) + "$</span>")).join("");
+    const out = [];
+    let list = null, para = [];
+    const flushPara = () => { if (para.length) { out.push("<p>" + para.map(inline).join("<br/>") + "</p>"); para = []; } };
+    const flushList = () => { if (list) { out.push("<" + list.tag + ">" + list.items.map((i) => "<li>" + inline(i) + "</li>").join("") + "</" + list.tag + ">"); list = null; } };
+    for (const raw of String(md || "").replace(/\r/g, "").split("\n")) {
+      const line = raw.trim();
+      let m;
+      if (!line) { flushPara(); flushList(); continue; }
+      if ((m = line.match(/^#{1,6}\s+(.+)$/))) { flushPara(); flushList(); out.push("<h2>" + inline(m[1].replace(/\s*#+$/, "")) + "</h2>"); continue; }
+      if ((m = line.match(/^(?:\$\$([\s\S]+)\$\$|\\\[([\s\S]+)\\\])$/))) { flushPara(); flushList(); out.push('<pre class="math">$$' + escapeHTML((m[1] || m[2]).trim()) + "$$</pre>"); continue; }
+      if ((m = line.match(/^(?:[-*•]|(\d+)[.)])\s+(.+)$/))) {
+        flushPara();
+        const tag = m[1] ? "ol" : "ul";
+        if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+        list.items.push(m[2]);
+        continue;
+      }
+      flushList();
+      para.push(line);
+    }
+    flushPara(); flushList();
+    return out.join("");
+  }
+  /** Pure: a long paper keeps its beginning and its end (conclusion), within `max` characters. */
+  function clipPaperText(text, max = 60000) {
+    text = String(text || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    if (text.length <= max) return text;
+    const head = Math.round(max * 0.8);
+    return text.slice(0, head) + "\n\n[…]\n\n" + text.slice(text.length - (max - head));
+  }
+  async function pdfAttachmentOf(item) {
+    if (!item) return null;
+    if (item.isAttachment()) return isPDF(item) ? item : null;
+    for (const id of item.getAttachments()) { const a = Zotero.Items.get(id); if (isPDF(a) && !isTranslationAttachment(a)) return a; }
+    return null;
+  }
+  async function paperFullText(att) {
+    let text = "";
+    try { text = await att.attachmentText; } catch (e) { LOG("attachmentText failed", e); }
+    if (!text || text.length < 500) {
+      try { const r = await Zotero.PDFWorker.getFullText(att.id, null, true); text = (r && r.text) || text; } catch (e) { LOG("PDFWorker.getFullText failed", e); }
+    }
+    return text || "";
+  }
+  async function summarizePaper(item) {
+    const att = await pdfAttachmentOf(item);
+    if (!att) throw new Error(tr("这个条目没有 PDF 附件"));
+    const parent = att.parentItem;
+    const title = parent ? parent.getField("title") : att.getField("title");
+    const engine = qaEngine();
+    const pw = new Zotero.ProgressWindow({ closeOnClick: true });
+    pw.changeHeadline(tr("一键速读 · {0}", engineLabel(engine)));
+    const line = new pw.ItemProgress(null, title.length > 40 ? title.slice(0, 38) + "…" : title);
+    line.setText(tr("读取全文…"));
+    pw.show();
+    const t0 = Date.now();
+    try {
+      const text = clipPaperText(await paperFullText(att));
+      if (text.length < 300) throw new Error(tr("没能读到这篇 PDF 的文字（可能是扫描件）"));
+      line.setText(tr("{0} 生成摘要…（全文 {1} 字）", engineLabel(engine), text.length));
+      const abstract = parent ? parent.getField("abstractNote") : "";
+      const user = "Title: " + title + (abstract ? "\n\nAbstract:\n" + abstract : "") + "\n\nFull text (extracted from the PDF, may be imperfect):\n" + text;
+      const md = String(await callLLM(engine, summaryPrompt(pref("targetLangName") || "简体中文"), user)).trim();
+      const note = new Zotero.Item("note");
+      note.libraryID = att.libraryID;
+      if (parent) note.parentID = parent.id;
+      const meta = [engineLabel(engine), new Date().toISOString().slice(0, 10)].join(" · ");
+      note.setNote('<div data-schema-version="9"><h1>' + escapeHTML(tr("速读：{0}", title)) + "</h1>" + markdownToNoteHTML(md) +
+        '<p><span style="color:#888">— Verso · ' + escapeHTML(meta) + "</span></p></div>");
+      await note.saveTx();
+      line.setProgress(100);
+      line.setText(tr("完成 · 用时 {0} · 已保存为笔记", fmtDuration(Date.now() - t0)));
+      pw.startCloseTimer(5000);
+      return note;
+    } catch (e) {
+      line.setError();
+      pw.startCloseTimer(6000);
+      throw e;
+    }
+  }
+
+  // ------------------------------------------------ highlights → translation in the annotation's comment
+  function annotationEngine() { const e = pref("annotationEngine"); return ENGINES[e] ? e : defaultEngine(); }
+  /** Pure: a highlight / underline with text and no comment yet. */
+  function annotationNeedsTranslation(a) {
+    return !!a && (a.annotationType === "highlight" || a.annotationType === "underline") &&
+      !!cleanSelection(a.annotationText || "") && !String(a.annotationComment || "").trim();
+  }
+  async function fillAnnotation(id, engine) {
+    const a = Zotero.Items.get(id);
+    if (!annotationNeedsTranslation(a) || !a.isEditable()) return false;
+    const out = String(await translate(a.annotationText, engine)).trim();
+    const now = Zotero.Items.get(id);
+    if (!out || !annotationNeedsTranslation(now)) return false; // the user wrote a comment meanwhile
+    now.annotationComment = out;
+    await now.saveTx();
+    return true;
+  }
+  let annotationObserverID = null;
+  function startAnnotationTranslation() {
+    if (annotationObserverID) return;
+    annotationObserverID = Zotero.Notifier.registerObserver({
+      notify: (event, type, ids) => {
+        if (event !== "add" || type !== "item" || pref("annotationTranslate") !== true) return;
+        for (const id of ids) {
+          const a = Zotero.Items.get(id);
+          if (!a || !a.isAnnotation || !a.isAnnotation() || !annotationNeedsTranslation(a)) continue;
+          // only highlights made just now in an open reader, not ones arriving by sync
+          let open = false;
+          try { open = Zotero.Reader._readers.some((r) => r.itemID === a.parentItemID); } catch (e) {}
+          const age = Date.now() - Date.parse(String(a.dateAdded).replace(" ", "T") + "Z");
+          if (!open || !(age < 120000)) continue;
+          fillAnnotation(id, annotationEngine()).catch((e) => LOG("annotation translation failed", e));
+        }
+      },
+    }, ["item"], "verso-annotations");
+  }
+  function stopAnnotationTranslation() {
+    if (annotationObserverID) { try { Zotero.Notifier.unregisterObserver(annotationObserverID); } catch (e) {} annotationObserverID = null; }
+  }
+  /** Fills in the translation of every highlight of the item's PDFs that has no comment yet. */
+  async function translateAllAnnotations(item) {
+    const atts = item.isAttachment() ? [item] : item.getAttachments().map((id) => Zotero.Items.get(id));
+    const todo = [];
+    for (const att of atts) {
+      if (!isPDF(att) || isTranslationAttachment(att)) continue;
+      for (const a of att.getAnnotations()) if (annotationNeedsTranslation(a) && a.isEditable()) todo.push(a.id);
+    }
+    const engine = annotationEngine();
+    const pw = new Zotero.ProgressWindow({ closeOnClick: true });
+    pw.changeHeadline(tr("翻译高亮 · {0}", engineLabel(engine)));
+    const line = new pw.ItemProgress(null, tr("共 {0} 条高亮需要翻译", todo.length));
+    pw.show();
+    let done = 0, failed = 0;
+    const workers = Array.from({ length: Math.min(3, todo.length) }, async () => {
+      while (todo.length) {
+        const id = todo.shift();
+        try { if (await fillAnnotation(id, engine)) done++; } catch (e) { failed++; LOG("annotation translation failed", e); }
+        line.setText(tr("已翻译 {0} 条", done) + (failed ? tr("，{0} 条失败", failed) : ""));
+      }
+    });
+    await Promise.all(workers);
+    line.setProgress(100);
+    line.setText(tr("完成 · 已翻译 {0} 条", done) + (failed ? tr("，{0} 条失败", failed) : ""));
+    pw.startCloseTimer(4000);
+    return { done, failed };
+  }

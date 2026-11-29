@@ -608,3 +608,47 @@ describe("diagnostics", () => {
     assert.match(errs[19], /boom 24$/);
   });
 });
+
+describe("quick summary and highlight translation", () => {
+  test("Markdown from the model becomes note HTML, escaped", () => {
+    const html = t.markdownToNoteHTML("## 一句话总结\n本文**证明**了 <x>。\n\n## 主要发现\n- 发现一\n- 发现 `二`\n1. 第一\n2. 第二\n## 局限 ##");
+    assert.equal(html, "<h2>一句话总结</h2><p>本文<strong>证明</strong>了 &lt;x&gt;。</p><h2>主要发现</h2><ul><li>发现一</li><li>发现 <code>二</code></li></ul>" +
+      "<ol><li>第一</li><li>第二</li></ol><h2>局限</h2>");
+  });
+  test("formulas use the note editor's math format", () => {
+    assert.equal(t.markdownToNoteHTML("当 $h<1/(4+\\theta)$ 时成立\n$$D_{it}=1-p_{it}$$"),
+      '<p>当 <span class="math">$h&lt;1/(4+\\theta)$</span> 时成立</p><pre class="math">$$D_{it}=1-p_{it}$$</pre>');
+    assert.equal(t.markdownToNoteHTML("- 价格 $p$ 下降"), '<ul><li>价格 <span class="math">$p$</span> 下降</li></ul>');
+    const qa = t.qaNoteBlockHTML({ source: "s", question: "q", answer: "- **要点** $x$", engineLabel: "GPT", pageLabel: "3" });
+    assert.ok(qa.includes('<ul><li><strong>要点</strong> <span class="math">$x$</span></li></ul>'), qa);
+  });
+  test("long papers keep their beginning and their conclusion", () => {
+    const text = "A".repeat(70000) + "CONCLUSION";
+    const c = t.clipPaperText(text, 1000);
+    assert.equal(c.length, 1000 + "\n\n[…]\n\n".length);
+    assert.ok(c.startsWith("AAA") && c.endsWith("CONCLUSION"));
+    assert.equal(t.clipPaperText("short\n\n\n\ntext"), "short\n\ntext");
+  });
+  test("the summary prompt asks for the fixed sections in the target language", () => {
+    const p = t.summaryPrompt("English");
+    for (const s of ["One-sentence summary", "Research question", "Limitations", "in English"]) assert.ok(p.includes(s), s);
+  });
+  test("only highlights and underlines without a comment get a translation", () => {
+    const a = (type, text, comment) => ({ annotationType: type, annotationText: text, annotationComment: comment });
+    assert.ok(t.annotationNeedsTranslation(a("highlight", "Inventory is costly.", "")));
+    assert.ok(t.annotationNeedsTranslation(a("underline", "x y", null)));
+    assert.ok(!t.annotationNeedsTranslation(a("highlight", "text", "my note")));
+    assert.ok(!t.annotationNeedsTranslation(a("note", "", "")));
+    assert.ok(!t.annotationNeedsTranslation(a("image", "", "")));
+    assert.ok(!t.annotationNeedsTranslation(a("highlight", "  ", "")));
+  });
+  test("filling an annotation writes the translation unless a comment appeared meanwhile", async () => {
+    const items = { 7: { annotationType: "highlight", annotationText: "hello", annotationComment: "", isEditable: () => true, saveTx: async function () { this.saved = true; } } };
+    const google = async () => ({ response: [[["你好", "hello"]]] });
+    const { t: x } = load({ zotero: { Items: { get: (id) => items[id] }, HTTP: { request: google } } });
+    assert.equal(await x.fillAnnotation(7, "google"), true);
+    assert.equal(items[7].annotationComment, "你好");
+    assert.ok(items[7].saved);
+    assert.equal(await x.fillAnnotation(7, "google"), false); // now it has a comment
+  });
+});

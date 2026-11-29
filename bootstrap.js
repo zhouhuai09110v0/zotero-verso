@@ -1,6 +1,6 @@
 /* Verso (formerly 智译 CLI Translate) — Zotero 7+ bootstrap */
 var CLITrans, popupHandler, toolbarHandler, prefPaneID;
-const MENU_IDS = ["clitrans-sep", "clitrans-doc-translate", "clitrans-doc-layout", "clitrans-doc-cancel"];
+const MENU_IDS = ["clitrans-sep", "clitrans-doc-translate", "clitrans-doc-layout", "clitrans-doc-cancel", "clitrans-summary", "clitrans-annotations"];
 
 function log(m) { try { Zotero.debug("[CLITrans] " + m); } catch (e) {} }
 
@@ -40,6 +40,7 @@ async function startup({ id, version, rootURI }) {
   });
 
   for (const win of Zotero.getMainWindows()) addToWindow(win);
+  try { CLITrans.startAnnotationTranslation(); } catch (e) { log("annotation observer failed: " + e); }
   try {
     CLITrans.startUpdateTimer(() => {
       const win = Zotero.getMainWindow();
@@ -134,7 +135,17 @@ function addToWindow(window) {
     mc.setAttribute("label", n > 1 ? CLITrans.tr("Verso：取消整篇翻译（{0} 个）", n) : CLITrans.tr("Verso：取消整篇翻译"));
   });
 
-  menu.append(sep, mi, ml, mc);
+  // ---- 一键速读 and 高亮翻译
+  const ms = doc.createXULElement("menuitem");
+  ms.id = "clitrans-summary";
+  ms.setAttribute("label", CLITrans.tr("Verso：一键速读（生成阅读笔记）"));
+  ms.addEventListener("command", () => forSelected(window, (item) => CLITrans.summarizePaper(item)));
+  const ma = doc.createXULElement("menuitem");
+  ma.id = "clitrans-annotations";
+  ma.setAttribute("label", CLITrans.tr("Verso：翻译全部高亮（写进批注评论）"));
+  ma.addEventListener("command", () => forSelected(window, (item) => CLITrans.translateAllAnnotations(item)));
+
+  menu.append(sep, mi, ml, mc, ms, ma);
 }
 
 function removeFromWindow(window) {
@@ -153,6 +164,7 @@ function shutdown() {
   try { CLITrans && CLITrans.detachAllReaders(); } catch (e) {}
   try { CLITrans && CLITrans.stopUpdateTimer(); } catch (e) {}
   try { CLITrans && CLITrans.killAllProcesses(); } catch (e) {}
+  try { CLITrans && CLITrans.stopAnnotationTranslation(); } catch (e) {}
   try { CLITrans && CLITrans.unregisterEndpoints(); } catch (e) {}
   try { if (prefPaneID) Zotero.PreferencePanes.unregister(prefPaneID); } catch (e) {}
   for (const win of Zotero.getMainWindows()) removeFromWindow(win);

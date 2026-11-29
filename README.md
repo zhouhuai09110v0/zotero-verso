@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.9-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.10-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.9.xpi`](verso-0.9.9.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.10.xpi`](verso-0.9.10.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -247,6 +247,14 @@ DeepSeek 用官方 API：在 [platform.deepseek.com](https://platform.deepseek.c
 
 <p align="center"><img src="assets/feat-more.png" alt="术语表、翻译缓存、存入笔记、MCP 接口" width="100%"></p>
 
+### 一键速读
+
+右键条目 →「Verso：一键速读」。插件读取 PDF 全文，用问答引擎（GPT / Claude / Gemini / DeepSeek / 自定义模型）生成一份结构化阅读笔记——一句话总结、研究问题、数据与方法、主要发现、贡献、局限、可借鉴之处——保存在条目下面。适合文献筛选：先看速读，再决定要不要细读。
+
+### 高亮自动翻译
+
+在 **设置 →「翻译」→ 高亮翻译与一键速读** 里打开后，在阅读器里高亮或划线，这条批注的评论里就会自动出现译文（评论为空时才写入，不会覆盖你自己的批注）。导出笔记或在批注侧栏里都能看到双语对照。以前做的高亮可以右键条目 →「Verso：翻译全部高亮」一次补齐。
+
 ### 术语表
 
 在设置页的术语表里每行写一条，例如：
@@ -363,6 +371,11 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.10**
+- 一键速读：右键条目 →「Verso：一键速读」，读取全文，生成结构化阅读笔记（一句话总结、研究问题、数据与方法、主要发现、贡献、局限、可借鉴之处），保存为条目下的笔记；
+- 高亮翻译：在设置里打开后，在阅读器里高亮或划线时自动把译文写进这条批注的评论；已有的高亮可以右键条目 →「Verso：翻译全部高亮」一次补齐（只写入还没有评论的高亮）。
+- 存入笔记的问答回答和速读笔记里，列表、加粗和 LaTeX 公式会按 Zotero 笔记的格式保存，公式直接显示为排版好的样子。
 
 **0.9.9**
 - 新增「自定义模型」引擎：接入任何 OpenAI 兼容接口——通义千问、Kimi、智谱 GLM、硅基流动、火山方舟、OpenRouter，或本机运行的 Ollama / LM Studio（离线、免费，不需要 API Key）；选服务商自动填接口地址，可读取可用模型，可声明模型能看图；划词、段落、问答、整篇翻译都能用；
