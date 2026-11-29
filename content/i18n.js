@@ -326,7 +326,6 @@ var VERSO_EN = {
   "未配置（可选）": "not set up (optional)",
 
   // ---- one-click summary, highlight translation
-  "高亮翻译与一键速读": "Highlight translation & quick summary",
   "高亮翻译引擎": "Highlight engine",
   "已有的高亮：右键条目 →「Verso：翻译全部高亮」，给还没有评论的高亮补上译文。右键条目 →「Verso：一键速读」会读取全文，用问答引擎生成结构化阅读笔记（一句话总结、研究问题、方法、主要发现、贡献、局限、可借鉴之处），保存为条目下的笔记。": "Existing highlights: right-click an item → “Verso: Translate all highlights” adds translations to highlights without a comment. Right-click an item → “Verso: Quick summary” reads the full text and has the answer engine write a structured reading note (one-sentence summary, research question, method, key findings, contributions, limitations, how to use it), saved as a note under the item.",
   "在阅读器里高亮或划线时，自动把译文写进这条批注的评论（评论为空时）": "When you highlight or underline in the reader, write the translation into the annotation's comment (if it has none)",
@@ -344,4 +343,25 @@ var VERSO_EN = {
   "完成 · 已翻译 {0} 条": "Done · {0} translated",
   "Verso：一键速读（生成阅读笔记）": "Verso: Quick summary (reading note)",
   "Verso：翻译全部高亮（写进批注评论）": "Verso: Translate all highlights (into comments)",
+
+  // ---- titles & abstracts, glossary terms
+  "高亮、速读与文献工具": "Highlights, summaries & library tools",
+  "标题 / 摘要翻译引擎": "Title / abstract engine",
+  "选中多个条目 → 右键「Verso：翻译标题和摘要」：译文标题写进条目的「其他」字段（Verso-Title 一行），在条目列表的列标题上右键勾选「译文标题」即可显示；摘要译文保存为条目下的笔记。右键「Verso：从这篇提取术语」让模型从全文挑出专业术语和标准译法，确认后加入术语表。": "Select items → right-click “Verso: Translate titles & abstracts”: the translated title goes into the item's Extra field (a Verso-Title line) — right-click the item list's column header and tick “Translated title” to show it; the abstract's translation is saved as a child note. “Verso: Extract terms” has the model pick the paper's technical terms and their standard translations, and adds them to the glossary after you confirm.",
+  "摘要译文": "Abstract (translation)",
+  "请选择文献条目（不是附件或笔记）": "Select library items (not attachments or notes)",
+  "翻译标题和摘要 · {0}": "Translate titles & abstracts · {0}",
+  "共 {0} 个条目": "{0} items",
+  "{0}/{1} · 标题 {2} · 摘要 {3}": "{0}/{1} · titles {2} · abstracts {3}",
+  "完成 · 标题 {0} · 摘要 {1}": "Done · titles {0} · abstracts {1}",
+  "译文标题": "Translated title",
+  "模型没有返回术语列表": "The model returned no term list",
+  "提取术语 · {0}": "Extract terms · {0}",
+  "{0} 挑选术语…": "{0} picking terms…",
+  "来自《{0}》": "from “{0}”",
+  "没有新术语：都已经在术语表里了": "No new terms: they are all in the glossary already",
+  "找到 {0} 个新术语": "{0} new terms found",
+  "把这 {0} 个术语加入术语表？之后可以在设置 →「术语与 MCP」里修改。\n\n{1}": "Add these {0} terms to the glossary? You can edit them later under Settings → Glossary & MCP.\n\n{1}",
+  "Verso：翻译标题和摘要": "Verso: Translate titles & abstracts",
+  "Verso：从这篇提取术语（加入术语表）": "Verso: Extract terms (to the glossary)",
 };

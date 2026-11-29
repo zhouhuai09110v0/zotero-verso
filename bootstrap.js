@@ -1,6 +1,6 @@
 /* Verso (formerly 智译 CLI Translate) — Zotero 7+ bootstrap */
 var CLITrans, popupHandler, toolbarHandler, prefPaneID;
-const MENU_IDS = ["clitrans-sep", "clitrans-doc-translate", "clitrans-doc-layout", "clitrans-doc-cancel", "clitrans-summary", "clitrans-annotations"];
+const MENU_IDS = ["clitrans-sep", "clitrans-doc-translate", "clitrans-doc-layout", "clitrans-doc-cancel", "clitrans-summary", "clitrans-annotations", "clitrans-metadata", "clitrans-terms"];
 
 function log(m) { try { Zotero.debug("[CLITrans] " + m); } catch (e) {} }
 
@@ -41,6 +41,7 @@ async function startup({ id, version, rootURI }) {
 
   for (const win of Zotero.getMainWindows()) addToWindow(win);
   try { CLITrans.startAnnotationTranslation(); } catch (e) { log("annotation observer failed: " + e); }
+  CLITrans.registerTitleColumn().catch((e) => log("title column failed: " + e));
   try {
     CLITrans.startUpdateTimer(() => {
       const win = Zotero.getMainWindow();
@@ -145,7 +146,20 @@ function addToWindow(window) {
   ma.setAttribute("label", CLITrans.tr("Verso：翻译全部高亮（写进批注评论）"));
   ma.addEventListener("command", () => forSelected(window, (item) => CLITrans.translateAllAnnotations(item)));
 
-  menu.append(sep, mi, ml, mc, ms, ma);
+  // ---- titles & abstracts of all selected items at once; glossary terms from one paper
+  const mm = doc.createXULElement("menuitem");
+  mm.id = "clitrans-metadata";
+  mm.setAttribute("label", CLITrans.tr("Verso：翻译标题和摘要"));
+  mm.addEventListener("command", async () => {
+    try { await CLITrans.translateMetadata(window.ZoteroPane.getSelectedItems()); }
+    catch (err) { log(err); Zotero.alert(window, "Verso", String((err && err.message) || err)); }
+  });
+  const mt = doc.createXULElement("menuitem");
+  mt.id = "clitrans-terms";
+  mt.setAttribute("label", CLITrans.tr("Verso：从这篇提取术语（加入术语表）"));
+  mt.addEventListener("command", () => forSelected(window, (item) => CLITrans.suggestTerms(item, window)));
+
+  menu.append(sep, mi, ml, mc, ms, ma, mm, mt);
 }
 
 function removeFromWindow(window) {
@@ -165,6 +179,7 @@ function shutdown() {
   try { CLITrans && CLITrans.stopUpdateTimer(); } catch (e) {}
   try { CLITrans && CLITrans.killAllProcesses(); } catch (e) {}
   try { CLITrans && CLITrans.stopAnnotationTranslation(); } catch (e) {}
+  try { CLITrans && CLITrans.unregisterTitleColumn(); } catch (e) {}
   try { CLITrans && CLITrans.unregisterEndpoints(); } catch (e) {}
   try { if (prefPaneID) Zotero.PreferencePanes.unregister(prefPaneID); } catch (e) {}
   for (const win of Zotero.getMainWindows()) removeFromWindow(win);

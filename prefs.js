@@ -56,3 +56,4 @@ pref("extensions.zotero.clitrans.openaiVision", false);
 pref("extensions.zotero.clitrans.openaiApiKey", "");
 pref("extensions.zotero.clitrans.annotationTranslate", false);
 pref("extensions.zotero.clitrans.annotationEngine", "");
+pref("extensions.zotero.clitrans.metadataEngine", "");

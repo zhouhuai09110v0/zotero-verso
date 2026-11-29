@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.10-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.11-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.10.xpi`](verso-0.9.10.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.11.xpi`](verso-0.9.11.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -251,6 +251,14 @@ DeepSeek 用官方 API：在 [platform.deepseek.com](https://platform.deepseek.c
 
 右键条目 →「Verso：一键速读」。插件读取 PDF 全文，用问答引擎（GPT / Claude / Gemini / DeepSeek / 自定义模型）生成一份结构化阅读笔记——一句话总结、研究问题、数据与方法、主要发现、贡献、局限、可借鉴之处——保存在条目下面。适合文献筛选：先看速读，再决定要不要细读。
 
+### 标题与摘要翻译
+
+选中一批条目 → 右键「Verso：翻译标题和摘要」（默认用免费的 Google，可在设置里换引擎）。译文标题写进条目的「其他」字段，在条目列表的列标题上右键勾选「译文标题」，就能在列表里直接看中文标题筛文献；摘要译文保存为条目下的笔记。
+
+### 术语提取
+
+右键一篇论文 →「Verso：从这篇提取术语」：模型通读全文，挑出这个领域需要统一译法的术语（例如 strategic inventory = 战略库存），确认后加入术语表。之后 GPT / Claude / Gemini / DeepSeek / 自定义模型翻译时都会遵守。
+
 ### 高亮自动翻译
 
 在 **设置 →「翻译」→ 高亮翻译与一键速读** 里打开后，在阅读器里高亮或划线，这条批注的评论里就会自动出现译文（评论为空时才写入，不会覆盖你自己的批注）。导出笔记或在批注侧栏里都能看到双语对照。以前做的高亮可以右键条目 →「Verso：翻译全部高亮」一次补齐。
@@ -371,6 +379,10 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.11**
+- 标题与摘要翻译：选中多个条目 → 右键「Verso：翻译标题和摘要」，译文标题写进「其他」字段，条目列表可以加一列「译文标题」直接显示；摘要译文保存为条目下的笔记；
+- 术语提取：右键「Verso：从这篇提取术语」，模型从全文挑出专业术语和标准译法，确认后加入术语表（已有的不重复）。
 
 **0.9.10**
 - 一键速读：右键条目 →「Verso：一键速读」，读取全文，生成结构化阅读笔记（一句话总结、研究问题、数据与方法、主要发现、贡献、局限、可借鉴之处），保存为条目下的笔记；

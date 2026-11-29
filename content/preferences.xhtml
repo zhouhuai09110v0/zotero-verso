@@ -109,12 +109,17 @@
       </groupbox>
 
       <groupbox>
-        <label><html:h2>高亮翻译与一键速读</html:h2></label>
+        <label><html:h2>高亮、速读与文献工具</html:h2></label>
         <checkbox label="在阅读器里高亮或划线时，自动把译文写进这条批注的评论（评论为空时）" preference="extensions.zotero.clitrans.annotationTranslate"/>
         <html:div class="row"><html:span class="k">高亮翻译引擎</html:span>
           <menulist preference="extensions.zotero.clitrans.annotationEngine"><menupopup>
             <menuitem label="跟随默认引擎" value=""/><menuitem label="Google（免费）" value="google"/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/><menuitem label="自定义模型（OpenAI 兼容）" value="openai"/>
           </menupopup></menulist></html:div>
+        <html:div class="row"><html:span class="k">标题 / 摘要翻译引擎</html:span>
+          <menulist preference="extensions.zotero.clitrans.metadataEngine"><menupopup>
+            <menuitem label="跟随默认引擎" value=""/><menuitem label="Google（免费）" value="google"/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/><menuitem label="自定义模型（OpenAI 兼容）" value="openai"/>
+          </menupopup></menulist></html:div>
+        <html:div class="hint" style="margin-left:0">选中多个条目 → 右键「Verso：翻译标题和摘要」：译文标题写进条目的「其他」字段（Verso-Title 一行），在条目列表的列标题上右键勾选「译文标题」即可显示；摘要译文保存为条目下的笔记。右键「Verso：从这篇提取术语」让模型从全文挑出专业术语和标准译法，确认后加入术语表。</html:div>
         <html:div class="hint" style="margin-left:0">已有的高亮：右键条目 →「Verso：翻译全部高亮」，给还没有评论的高亮补上译文。右键条目 →「Verso：一键速读」会读取全文，用问答引擎生成结构化阅读笔记（一句话总结、研究问题、方法、主要发现、贡献、局限、可借鉴之处），保存为条目下的笔记。</html:div>
       </groupbox>
       </tabpanel>

@@ -652,3 +652,39 @@ describe("quick summary and highlight translation", () => {
     assert.equal(await x.fillAnnotation(7, "google"), false); // now it has a comment
   });
 });
+
+describe("titles, abstracts and glossary terms", () => {
+  test("the translated title lives on its own line of Extra", () => {
+    assert.equal(t.titleFromExtra("tex.ids: x\nVerso-Title: 供应链竞争下的战略库存\nfoo: bar"), "供应链竞争下的战略库存");
+    assert.equal(t.titleFromExtra("nothing here"), "");
+    assert.equal(t.extraWithTitle("tex.ids: x", "标题"), "tex.ids: x\nVerso-Title: 标题");
+    assert.equal(t.extraWithTitle("a\nVerso-Title: 旧\nb", "新\n行"), "a\nb\nVerso-Title: 新 行");
+    assert.equal(t.extraWithTitle("Verso-Title: 旧", ""), "");
+    assert.equal(t.extraWithTitle("", "T"), "Verso-Title: T");
+  });
+  test("term lists from the model, deduplicated and cleaned", () => {
+    const pairs = plain(t.parseTermList('```json\n[{"term":"strategic inventory","translation":"战略库存"},{"term":"Strategic Inventory","translation":"x"},{"term":"","translation":"y"},{"term":"bad = term","translation":"z"},{"source":"double marginalization","target":"双重加价"}]\n```'));
+    assert.deepEqual(pairs, [["strategic inventory", "战略库存"], ["double marginalization", "双重加价"]]);
+    assert.throws(() => t.parseTermList("sorry"), /术语列表/);
+  });
+  test("merging keeps the user's glossary and skips terms it already has", () => {
+    const r = t.mergeGlossary("Strategic inventory = 策略性库存\n", [["strategic inventory", "战略库存"], ["bullwhip effect", "牛鞭效应"]], "来自《Paper》");
+    assert.deepEqual(plain(r.added), [["bullwhip effect", "牛鞭效应"]]);
+    assert.equal(r.text, "Strategic inventory = 策略性库存\n\n# 来自《Paper》\nbullwhip effect = 牛鞭效应\n");
+    assert.deepEqual(plain(t.mergeGlossary("a = b", [["A", "c"]], "h").added), []);
+  });
+  test("an item's title and abstract are translated once", async () => {
+    const notes = [];
+    const item = {
+      id: 5, libraryID: 1, fields: { title: "Inventory is costly", abstractNote: "We study strategic inventory under supply chain competition in a two-period model.", extra: "tex.key: 1" },
+      isRegularItem: () => true, getField(k) { return this.fields[k] || ""; }, setField(k, v) { this.fields[k] = v; }, saveTx: async () => {}, getNotes: () => notes.map((n) => n.id),
+    };
+    const google = async (m, url, o) => ({ response: [[[decodeURIComponent(o.body.slice(2)).length > 30 ? "我们研究战略库存。" : "库存代价高昂", "x"]]] });
+    class Note { constructor() { this.id = 100 + notes.length; } setNote(h) { this.html = h; } getNoteTitle() { return (this.html.match(/<h1>([^<]*)/) || [])[1]; } async saveTx() { notes.push(this); } }
+    const { t: x } = load({ zotero: { HTTP: { request: google }, Item: Note, Items: { get: (id) => notes.find((n) => n.id === id) } } });
+    assert.deepEqual(plain(await x.translateItemMetadata(item, "google")), { title: true, abstract: true });
+    assert.equal(item.fields.extra, "tex.key: 1\nVerso-Title: 库存代价高昂");
+    assert.match(notes[0].html, /<h1>摘要译文<\/h1><p>我们研究战略库存。<\/p>/);
+    assert.deepEqual(plain(await x.translateItemMetadata(item, "google")), { title: false, abstract: false }); // already done
+  });
+});
