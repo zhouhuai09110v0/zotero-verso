@@ -298,8 +298,11 @@ function createCLITrans(env) {
       }
       let prompt = (system ? system + pics + "\n\n----- INPUT -----\n" : pics) + user;
       let promptFile = null;
-      if (IS_WIN && prompt.length > 20000) {
-        // Windows caps a command line at ~32k characters: hand a long prompt over as a file
+      if (IS_WIN) {
+        // Windows: the prompt carries text from the PDF, and agy may only be startable through cmd.exe, which
+        // re-parses its command line (quotes + & | ^ % in a crafted PDF could run commands — "BatBadBut").
+        // So the prompt never goes on the command line there: agy reads it from a file. (This also avoids
+        // Windows' ~32k command-line limit.)
         promptFile = joinPath(tmpDir(), "clitrans-agy-" + uid() + ".txt");
         await Zotero.File.putContentsAsync(promptFile, prompt);
         dirs.add(tmpDir());
@@ -443,7 +446,7 @@ function createCLITrans(env) {
     } catch (e) { LOG("shim parse failed", command, e); }
     if (!spec) {
       const comspec = envVar("ComSpec") || "C:\\Windows\\System32\\cmd.exe";
-      spec = { command: comspec, prefix: ["/d", "/s", "/c", command] };
+      spec = { command: comspec, prefix: ["/d", "/s", "/c", command], viaCmd: true };
     }
     launchCache.set(command, spec);
     return spec;
@@ -530,9 +533,27 @@ function createCLITrans(env) {
     return out;
   }
 
+  /** Pure: the first argument cmd.exe would interpret (command chaining, redirection, %VAR% expansion,
+   *  escapes, line breaks), or null. Programs started through cmd.exe must not receive such arguments:
+   *  cmd.exe does not understand the \\" escaping used for the other arguments, so a quote can end its
+   *  quoting and the rest would run as commands. */
+  function cmdUnsafeArg(args) {
+    for (const a of args || []) if (/[&|<>^%!\r\n]/.test(String(a))) return String(a);
+    return null;
+  }
+
   async function runProcess(command, args, opts = {}) {
     const { Subprocess, setTimeout, clearTimeout } = env;
     const spec = await launchSpec(command);
+    if (spec.viaCmd) {
+      const bad = cmdUnsafeArg(args);
+      if (bad != null) {
+        const name = String(command).split(/[\\/]/).pop();
+        LOG("refused to pass an argument through cmd.exe", name, bad.slice(0, 80));
+        throw new Error("为安全起见没有启动 " + name + "：它在 Windows 上只能通过 cmd.exe 启动，而这次的参数里含有 cmd.exe 会当成命令执行的字符（& | < > ^ % ! 或换行）。" +
+          "请在 Verso 设置里把它的路径改成对应的 .exe 文件，或重新安装该命令行工具后再试。");
+      }
+    }
     const proxyEnv = opts.proxy ? await aiProxyEnv() : {};
     const proc = await Subprocess.call({
       command: spec.command,
@@ -2901,7 +2922,7 @@ function createCLITrans(env) {
       parseGoogleResponse, chunkText, buildCodexArgs, buildClaudeArgs, buildGeminiArgs, parseGeminiResponse,
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
-      noteBlockHTML, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
+      noteBlockHTML, cmdUnsafeArg, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
       normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
