@@ -1,6 +1,6 @@
 /* Verso (formerly 智译 CLI Translate) — Zotero 7+ bootstrap */
 var CLITrans, popupHandler, toolbarHandler, prefPaneID;
-const MENU_IDS = ["clitrans-sep", "clitrans-doc-translate", "clitrans-doc-layout"];
+const MENU_IDS = ["clitrans-sep", "clitrans-doc-translate", "clitrans-doc-layout", "clitrans-doc-cancel"];
 
 function log(m) { try { Zotero.debug("[CLITrans] " + m); } catch (e) {} }
 
@@ -53,6 +53,7 @@ async function forSelected(window, fn) {
     try {
       await fn(item);
     } catch (err) {
+      if (err && err.cancelled) { log("cancelled"); return; } // the user cancelled: no error dialog
       log(err);
       Zotero.alert(window, "Verso", String((err && err.message) || err));
     }
@@ -113,7 +114,26 @@ function addToWindow(window) {
   });
   ml.append(lpopup);
 
-  menu.append(sep, mi, ml);
+  // ---- 取消整篇翻译: only shown while one is running
+  const mc = doc.createXULElement("menuitem");
+  mc.id = "clitrans-doc-cancel";
+  mc.setAttribute("label", "Verso：取消整篇翻译");
+  mc.hidden = true;
+  mc.addEventListener("command", () => {
+    const jobs = CLITrans.runningDocJobs();
+    if (!jobs.length) return;
+    const names = jobs.map((j) => "· " + j.title).join("\n");
+    if (Services.prompt.confirm(window, "Verso", "取消正在进行的整篇翻译？\n" + names +
+      "\n\n已经翻译好的段落会保存在本地缓存里，下次重新翻译不会重复消耗额度。")) CLITrans.cancelDocJobs();
+  });
+  menu.addEventListener("popupshowing", (ev) => {
+    if (ev.target !== menu) return;
+    const n = CLITrans ? CLITrans.runningDocJobs().length : 0;
+    mc.hidden = !n;
+    mc.setAttribute("label", n > 1 ? "Verso：取消整篇翻译（" + n + " 个）" : "Verso：取消整篇翻译");
+  });
+
+  menu.append(sep, mi, ml, mc);
 }
 
 function removeFromWindow(window) {

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.4-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.5-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.4.xpi`](verso-0.9.4.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.5.xpi`](verso-0.9.5.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -148,6 +148,8 @@
 
 - 文库右键 →「Verso：排版」：选择默认排版，或「按当前排版重新生成」；
 - 阅读器工具栏的 **排版** 按钮：为当前文献直接生成另一种排版。
+
+**中途取消**：点击右下角的进度窗口，或右键条目 →「Verso：取消整篇翻译」。已经翻译好的段落会保存在本地缓存里，重新翻译时不会重复消耗额度。
 
 **换排版不会重新翻译**——已翻译的段落直接从本机缓存读取，不再消耗额度。
 
@@ -331,6 +333,11 @@ Verso 就是原来的「智译 CLI Translate」，0.7.0 起更名并更换了图
 ---
 
 ## 更新日志
+
+**0.9.5**
+- 整篇翻译可以取消：点击进度窗口，或右键条目 →「Verso：取消整篇翻译」；已翻译的段落保留在缓存里；
+- 划词和段落翻译会记住最近 500 条结果：再次选中同一段文字、重新打开同一段的卡片时直接显示，不再等待、不再消耗额度（「测试」按钮仍会真实调用）；
+- 修复：新版本提醒点击后不会打开设置页。
 
 **0.9.4**
 - 安全修复（Windows）：使用 Gemini（Antigravity / agy）时，提示词（含 PDF 原文）不再放在命令行参数里，改为通过文件传递。此前在 agy 只能经由 cmd.exe 启动的情况下，特制的 PDF 文字有可能被 cmd.exe 当作命令执行；

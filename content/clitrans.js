@@ -781,15 +781,43 @@ function createCLITrans(env) {
     throw new Error("未知引擎：" + engine);
   }
 
-  async function translate(text, engine, { raw } = {}) {
+  // ---- translation memo: selecting the same sentence again, or reopening a paragraph card, reuses the
+  // answer instead of calling the engine again (seconds and quota). In memory only, latest 500 entries.
+  const memo = new Map();
+  const MEMO_MAX = 500;
+  /** What makes two translations interchangeable. */
+  function memoKey(kind, engine, text) {
+    const model = { codex: "codexModel", claude: "claudeModel", deepseek: "deepseekModel", gemini: "geminiModel" }[engine];
+    return [kind, engine, model ? pref(model) || "" : "", engine === "gemini" ? geminiChannel() || "" : "",
+      pref("targetLang") || "", pref("targetLangName") || "", pref("glossary") || "", text].join("\u0001");
+  }
+  function memoGet(key) {
+    if (!memo.has(key)) return undefined;
+    const v = memo.get(key); memo.delete(key); memo.set(key, v); // most recently used last
+    return v;
+  }
+  function memoSet(key, v) {
+    memo.set(key, v);
+    while (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value);
+  }
+  async function memoized(key, fn, fresh) {
+    if (!fresh) { const hit = memoGet(key); if (hit !== undefined) return hit; }
+    const v = await fn();
+    if (v != null && String(v).trim()) memoSet(key, v);
+    return v;
+  }
+
+  async function translate(text, engine, { raw, fresh } = {}) {
     text = raw ? String(text || "") : cleanSelection(text);
     if (!text.trim()) return text;
     engine = engine || defaultEngine();
     const tl = pref("targetLang") || "zh-CN";
-    if (engine === "google") return translateGoogle(text, tl);
     if (!ENGINES[engine]) throw new Error("未知引擎：" + engine);
-    const gl = glossaryForText(parseGlossary(pref("glossary")), text);
-    return callLLM(engine, translatorSystemPrompt(pref("targetLangName") || "简体中文", gl), text);
+    return memoized(memoKey("t", engine, text), () => {
+      if (engine === "google") return translateGoogle(text, tl);
+      const gl = glossaryForText(parseGlossary(pref("glossary")), text);
+      return callLLM(engine, translatorSystemPrompt(pref("targetLangName") || "简体中文", gl), text);
+    }, fresh);
   }
 
   // ------------------------------------------- batched LLM translation (whole documents)
@@ -957,7 +985,7 @@ function createCLITrans(env) {
       freeActive[engine] = (freeActive[engine] || 0) + 1;
       try {
         for (let attempt = 0; ; attempt++) {
-          try { return await translate(text, engine, { raw: true }); }
+          try { return await translate(text, engine, { raw: true, fresh: true }); }
           catch (e) {
             if (attempt >= 2) throw e;
             await sleep(1000 * 2 ** attempt);
@@ -1513,11 +1541,13 @@ function createCLITrans(env) {
         // translates from a picture of the printed paragraph and writes the math as LaTeX (rendered below)
         let viaImage = false, text = null;
         if (vision && pref("paraVisionFormulas") !== false && visionCapable(eng) && looksMathy(source)) {
-          const img = await vision.snapshot().catch((e) => { LOG("snapshot failed", e); return null; });
+          // a memoized answer needs no new snapshot
+          const img = memoGet(memoKey("v", eng, source)) !== undefined ? "memo"
+            : await vision.snapshot().catch((e) => { LOG("snapshot failed", e); return null; });
           if (img) {
             try {
-              text = await callVision(eng, paraVisionPrompt(pref("targetLangName") || "简体中文",
-                glossaryForText(parseGlossary(pref("glossary")), source)), "Extracted text (formulas may be garbled — trust the image):\n" + source, [img]);
+              text = await memoized(memoKey("v", eng, source), () => callVision(eng, paraVisionPrompt(pref("targetLangName") || "简体中文",
+                glossaryForText(parseGlossary(pref("glossary")), source)), "Extracted text (formulas may be garbled — trust the image):\n" + source, [img]));
               viaImage = true;
             } catch (e) { LOG("vision translation failed, falling back to text", e); }
           }
@@ -2434,6 +2464,55 @@ function createCLITrans(env) {
     return m ? m[1].trim() : "";
   }
 
+  // ---- running whole-document translations, so they can be cancelled (progress window or item menu)
+  const docJobs = new Map();
+  let jobSeq = 0;
+  function cancelError() { const e = new Error("已取消整篇翻译"); e.cancelled = true; return e; }
+  function cancelJob(job) {
+    if (!job || job.cancelled) return;
+    job.cancelled = true;
+    try { job.line.setText("正在取消…"); } catch (e) {}
+    try { job.proc && job.proc.kill(); } catch (e) { LOG("kill failed", e); }
+  }
+  function runningDocJobs() { return [...docJobs.values()].map((j) => ({ id: j.id, title: j.title, engine: j.engine })); }
+  function cancelDocJobs(id) {
+    for (const j of docJobs.values()) if (id == null || j.id === id) cancelJob(j);
+  }
+  /** Calls fn(window) once Zotero's progress popup whose text contains `marker` is open. Zotero keeps the
+   *  popup's window private, so it is found among the open progressWindow.xhtml windows. */
+  function onProgressWindow(marker, fn) {
+    let tries = 0;
+    const look = () => {
+      try {
+        const en = env.Services.wm.getEnumerator(null);
+        while (en.hasMoreElements()) {
+          const w = en.getNext();
+          const doc = w.document;
+          if (!doc || !/progressWindow\.xhtml$/.test(doc.documentURI || "") || doc.readyState !== "complete") continue;
+          if (w._versoWired || !String(doc.documentElement.textContent || "").includes(marker)) continue;
+          w._versoWired = true;
+          fn(w);
+          return;
+        }
+      } catch (e) { LOG("progress window lookup failed", e); }
+      if (tries++ < 40) env.setTimeout(look, 150);
+    };
+    look();
+  }
+  /** Clicking the progress window asks whether to cancel. */
+  function wireCancelClick(pw, job) {
+    onProgressWindow(job.marker, (w) => {
+      const doc = w.document;
+      doc.documentElement.style.cursor = "pointer";
+      doc.addEventListener("click", () => {
+        if (job.cancelled || job.done) return;
+        let ok = false;
+        try { ok = env.Services.prompt.confirm(w, "Verso", "取消这次整篇翻译？\n已经翻译好的段落会保存在本地缓存里，下次重新翻译不会重复消耗额度。"); } catch (e) { ok = true; }
+        if (ok) cancelJob(job);
+      });
+    });
+  }
+
   async function translateDocument(item, window, engineArg, opts = {}) {
     const att = await originalPDF(item);
     if (!isPDF(att)) throw new Error("没找到 PDF 附件");
@@ -2452,13 +2531,35 @@ function createCLITrans(env) {
     pw.changeHeadline("整篇翻译 · " + engineLabel(engine) + " · " + LAYOUTS[layout].title);
     const line = new pw.ItemProgress(null, shortTitle);
     line.setText("启动 pdf2zh_next…（首次加载模型约 10–30 秒）");
+    const job = { id: ++jobSeq, title: shortTitle, engine, line, pw, proc: null, cancelled: false, done: false };
+    job.marker = "点击此窗口可取消（任务 " + job.id + "）";
+    pw.addDescription(job.marker + "；也可以右键条目 →「Verso：取消整篇翻译」");
     pw.show();
-    const fail = (closeMs) => { line.setError(); pw.startCloseTimer(closeMs); };
+    docJobs.set(job.id, job);
+    wireCancelClick(pw, job);
+    try {
+      return await runDocJob(job, { att, input, engine, layout, outDir, pw, line, opts });
+    } catch (e) {
+      if (job.cancelled) {
+        try { line.setText("已取消 · 已翻译的段落已缓存，重新翻译不会重复消耗额度"); pw.startCloseTimer(5000); } catch (e2) {}
+        throw cancelError();
+      }
+      throw e;
+    } finally {
+      job.done = true;
+      docJobs.delete(job.id);
+    }
+  }
+  async function runDocJob(job, { att, input, engine, layout, outDir, pw, line, opts }) {
+    const t0 = Date.now();
+    const fail = (closeMs) => { if (job.cancelled) return; line.setError(); pw.startCloseTimer(closeMs); };
+    // the process may start after the user already pressed cancel
+    const onStart = (p) => { job.proc = p; if (job.cancelled) { try { p.kill(); } catch (e) {} } };
 
     let python, runner, interleave;
     try { ({ python, runner, interleave } = await prepareRunner(outDir)); } catch (e) { fail(6000); throw e; }
+    if (job.cancelled) throw cancelError();
 
-    const t0 = Date.now();
     let pct = 0, lastUI = 0, lastError = "", warn = "";
     const update = (ev) => {
       if (ev.p != null) pct = Math.max(pct, Math.min(99, Number(ev.p) || 0));
@@ -2479,7 +2580,7 @@ function createCLITrans(env) {
       const out = joinPath(outDir, stem + "." + (pref("targetLang") || "zh-CN") + "." + LAYOUTS[layout].suffix + ".pdf");
       let done = null;
       const ri = await runRunner(python, [interleave, input, out, "--layout", layout].concat(opts.pages ? ["--pages", String(opts.pages)] : []), {
-        workdir: outDir,
+        workdir: outDir, onStart,
         timeoutMs: 3 * 60 * 60 * 1000,
         env: {
           CLITRANS_TRANSLATE_URL: bridgeBaseURL() + "/translate", CLITRANS_TOKEN: pref("bridgeToken"),
@@ -2494,6 +2595,7 @@ function createCLITrans(env) {
         else if (ev.done) done = ev;
         else update(ev);
       });
+      if (job.cancelled) throw cancelError();
       if (ri.exitCode !== 0 || !done || !fileExists(out)) {
         line.setText("失败");
         fail(8000);
@@ -2511,7 +2613,7 @@ function createCLITrans(env) {
       return added;
     }
     const r = await runRunner(python, [runner, ...pdf2zhArgs({ input, outDir, engine, pages: opts.pages })], {
-      workdir: outDir,
+      workdir: outDir, onStart,
       timeoutMs: 3 * 60 * 60 * 1000,
       env: {
         CLITRANS_TRANSLATE_URL: bridgeBaseURL() + "/translate", CLITRANS_TOKEN: pref("bridgeToken"),
@@ -2525,6 +2627,7 @@ function createCLITrans(env) {
       else if (ev.warn) { warn = ev.warn; LOG("runner warning", ev.warn); }
       else update(ev);
     });
+    if (job.cancelled) throw cancelError();
     const pdfs = (await listPDFs(outDir)).filter((e) => e.path !== input);
     const mono = pdfs.find((e) => /\.mono\.pdf$/i.test(e.name));
     if (r.exitCode !== 0 || !mono) {
@@ -2844,10 +2947,10 @@ function createCLITrans(env) {
         pw.changeHeadline("Verso 有新版本 " + info.latest);
         pw.addDescription("当前 " + info.current + "。点这里打开设置，按「检查更新」即可一键更新，不用卸载重装。");
         pw.show();
-        try {
-          const box = pw.progressWindow && pw.progressWindow.document;
-          if (box && openSettings) box.addEventListener("click", () => { try { openSettings(); } catch (e) {} }, { once: true });
-        } catch (e) {}
+        if (openSettings) onProgressWindow("Verso 有新版本 " + info.latest, (w) => {
+          w.document.documentElement.style.cursor = "pointer";
+          w.document.addEventListener("click", () => { try { openSettings(); } catch (e) {} }, { once: true });
+        });
         pw.startCloseTimer(15000);
       } catch (e) { LOG("background update check failed", e); }
     }, 20000);
@@ -2889,7 +2992,7 @@ function createCLITrans(env) {
   // ------------------------------------------------------------ test helper
   async function selfTest(engine) {
     const t0 = Date.now();
-    const out = await translate("Supply chain finance improves working capital efficiency.", engine);
+    const out = await translate("Supply chain finance improves working capital efficiency.", engine, { fresh: true });
     return engineLabel(engine) + " ✓ " + ((Date.now() - t0) / 1000).toFixed(1) + "s → " + out;
   }
   function describeSetup() {
@@ -2912,7 +3015,7 @@ function createCLITrans(env) {
   return {
     // runtime
     ensureTokens, registerEndpoints, unregisterEndpoints, buildPopup, buildToolbar, attachAllReaders,
-    detachAllReaders, translate, translateDocument, relayoutDocument, saveToNote, selfTest, describeSetup,
+    detachAllReaders, translate, translateDocument, relayoutDocument, runningDocJobs, cancelDocJobs, saveToNote, selfTest, describeSetup,
     setupEnvironment, checkEnvironment, findPython, IS_WIN,
     checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, version: env.version,
     resolveTool, ENGINES, LAYOUTS, engineLabel, docLayout, listCodexModels,
@@ -2922,7 +3025,7 @@ function createCLITrans(env) {
       parseGoogleResponse, chunkText, buildCodexArgs, buildClaudeArgs, buildGeminiArgs, parseGeminiResponse,
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
-      noteBlockHTML, cmdUnsafeArg, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
+      noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
       normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
