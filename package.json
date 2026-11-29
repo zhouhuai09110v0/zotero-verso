@@ -1,0 +1,13 @@
+{
+  "name": "zotero-verso",
+  "private": true,
+  "description": "Verso — translate papers inside Zotero. Dev tooling only: the plugin itself has no npm dependencies.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node scripts/release.mjs test",
+    "check": "node scripts/release.mjs check",
+    "release": "node scripts/release.mjs"
+  }
+}

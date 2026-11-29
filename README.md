@@ -332,6 +332,27 @@ Verso 就是原来的「智译 CLI Translate」，0.7.0 起更名并更换了图
 
 ---
 
+## 开发与发布
+
+面向维护者。只需要 Node.js 22+ 和 git；装了 Python 3 会顺带跑 Python 测试。插件本身没有任何 npm 依赖。
+
+```bash
+node scripts/release.mjs test      # 全部单元测试（Node + Python）
+node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由当前源码打包
+```
+
+发布新版本：
+
+1. 改好代码后，在下面「更新日志」最上方写好新版本的条目（`**0.9.6**` 加若干行 `- …`）；
+2. 先演练一遍（会把所有文件还原）：`node scripts/release.mjs 0.9.6 --dry-run`；
+3. 正式发布：`node scripts/release.mjs 0.9.6 --push`。
+
+脚本会依次：运行测试 → 更新 `manifest.json`、README 徽章和下载链接 → 打包 `verso-0.9.6.xpi`（可复现：同样的源码打出的文件哈希相同）→ 写入 `update.json` → 再跑一遍测试 → 提交并打 `v0.9.6` 标签 → 推送 → 刷新 jsDelivr 缓存，并等到 GitHub 和 jsDelivr 两个更新源都能看到新版本、下载的 .xpi 哈希一致为止。任何一步失败都会停下，已改动的文件会被还原。
+
+每次推送和 Pull Request 都会在 GitHub Actions 上于 Windows、macOS、Linux 各跑一遍测试。
+
+---
+
 ## 更新日志
 
 **0.9.5**

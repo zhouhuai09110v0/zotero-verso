@@ -1,0 +1,319 @@
+// Unit tests for the pure parts of content/clitrans.js. Run: npm test (or node --test tests/)
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { load, plain, read } from "./helpers/load.mjs";
+
+const { t } = load();
+
+describe("glossary", () => {
+  test("parses the separators users type", () => {
+    const g = plain(t.parseGlossary([
+      "# comment", "", "trade credit = 商业信用", "working capital → 营运资本", "bullwhip -> 牛鞭效应",
+      "inventory\t库存", "retailer, 零售商", "supplier，供应商", "trade credit, bank credit = 贸易与银行信贷", "broken =",
+    ].join("\n")));
+    assert.deepEqual(g, [
+      ["trade credit", "商业信用"], ["working capital", "营运资本"], ["bullwhip", "牛鞭效应"], ["inventory", "库存"],
+      ["retailer", "零售商"], ["supplier", "供应商"], ["trade credit, bank credit", "贸易与银行信贷"],
+    ]);
+  });
+  test("keeps only the entries the text uses, case-insensitively", () => {
+    const g = t.parseGlossary("Trade Credit = 商业信用\nfactoring = 保理");
+    assert.deepEqual(plain(t.glossaryForText(g, "On trade credit terms")), [["Trade Credit", "商业信用"]]);
+  });
+  test("CSV export quotes commas and quotes", () => {
+    assert.equal(t.glossaryToCSV([['a, "b"', "乙"]], "zh"), 'source,target,tgt_lng\n"a, ""b""",乙,zh\n');
+  });
+});
+
+describe("text helpers", () => {
+  test("cleanSelection joins hyphenated and wrapped lines", () => {
+    assert.equal(t.cleanSelection("suppl-\ny chain\n  finance   works"), "supply chain finance works");
+  });
+  test("chunkText splits at sentence ends and loses nothing", () => {
+    const text = Array.from({ length: 80 }, (_, i) => "Sentence number " + i + " is here.").join(" ");
+    const parts = t.chunkText(text, 200);
+    assert.ok(parts.length > 5);
+    assert.equal(parts.join(""), text);
+    for (const p of parts) assert.ok(p.length <= 201, p.length);
+  });
+  test("Google response", () => {
+    assert.equal(t.parseGoogleResponse([[["你好", "hello"], ["世界", "world"]]]), "你好世界");
+    assert.throws(() => t.parseGoogleResponse({ error: 1 }), /Google/);
+  });
+  test("headerValue reads plain objects and Headers-like objects", () => {
+    assert.equal(t.headerValue({ authorization: "Bearer x" }, "Authorization"), "Bearer x");
+    assert.equal(t.headerValue(new Map([["Authorization", "y"]]), "Authorization"), "y");
+    assert.equal(t.headerValue(null, "x"), "");
+  });
+  test("note HTML escapes the PDF text", () => {
+    const h = t.noteBlockHTML({ source: "<script>a&b</script>", translation: "一\n二", engineLabel: "Google", pageLabel: "3" });
+    assert.ok(!h.includes("<script>"));
+    assert.match(h, /&lt;script&gt;a&amp;b/);
+    assert.match(h, /一<br\/>二/);
+    assert.match(h, /Google · p\. 3/);
+  });
+});
+
+describe("engine responses", () => {
+  test("DeepSeek request body", () => {
+    const b = plain(t.buildDeepSeekBody("deepseek-flash", "sys", "hi", ["QUJD"]));
+    assert.equal(b.model, "deepseek-flash");
+    assert.deepEqual(b.thinking, { type: "disabled" });
+    assert.equal(b.stream, false);
+    assert.deepEqual(b.messages[0], { role: "system", content: "sys" });
+    assert.equal(b.messages[1].content[1].image_url.url, "data:image/png;base64,QUJD");
+    assert.equal(plain(t.buildDeepSeekBody("m", "", "hi", [])).messages[0].content, "hi");
+  });
+  test("DeepSeek response and errors", () => {
+    assert.equal(t.parseDeepSeekResponse('{"choices":[{"message":{"content":"  译文 "}}]}'), "译文");
+    assert.throws(() => t.parseDeepSeekResponse({ choices: [{ message: { content: "" }, finish_reason: "length" }] }), /length/);
+    assert.match(t.deepseekErrorText(402), /余额不足/);
+    assert.match(t.deepseekErrorText(401, "bad key"), /API Key 无效.*bad key/);
+    assert.match(t.deepseekErrorText(0, "boom"), /DeepSeek 调用失败：boom/);
+  });
+  test("Gemini response", () => {
+    assert.equal(t.parseGeminiResponse({ candidates: [{ content: { parts: [{ text: "a" }, { text: "b" }] } }] }), "ab");
+    assert.throws(() => t.parseGeminiResponse({ promptFeedback: { blockReason: "SAFETY" } }), /SAFETY/);
+  });
+  test("batch JSON, even inside a code fence", () => {
+    assert.deepEqual(plain(t.parseBatchResult('```json\n{"1":"一","2":"二","3":4}\n```')), { 1: "一", 2: "二" });
+    assert.throws(() => t.parseBatchResult("sorry"), /JSON/);
+  });
+  test("vision result blocks", () => {
+    assert.deepEqual(plain(t.parseVisionResult("@@@ 1\n第一段\n@@@ 2\n\n@@@ 3\n第三段\n")), { 1: "第一段", 3: "第三段" });
+  });
+  test("chat requests pick an engine from the model name", () => {
+    assert.equal(t.pickEngineFromModel("claude-haiku"), "claude");
+    assert.equal(t.pickEngineFromModel("gpt-6-luna"), "codex");
+    assert.equal(t.pickEngineFromModel("deepseek-flash"), "deepseek");
+    assert.equal(t.pickEngineFromModel("gemini-3.5-flash"), "gemini");
+    assert.equal(t.pickEngineFromModel("llama"), null);
+    assert.deepEqual(plain(t.splitMessages([
+      { role: "system", content: "S" }, { role: "user", content: [{ type: "text", text: "U" }] }, { role: "assistant", content: "A" },
+    ])), { system: "S", user: "U\n\n[assistant]\nA" });
+  });
+});
+
+describe("CLI arguments", () => {
+  test("Codex runs read-only and reads the prompt from stdin", () => {
+    const a = plain(t.buildCodexArgs("/tmp/out.txt", "/tmp", new Set(), "/tmp/ins.md", null, ["/tmp/p.png"]));
+    assert.deepEqual(a.slice(0, 3), ["exec", "-i", "/tmp/p.png"]);
+    assert.equal(a[a.indexOf("--sandbox") + 1], "read-only");
+    assert.equal(a.at(-1), "-");
+    assert.ok(a.includes("--ephemeral"));
+    assert.ok(!plain(t.buildCodexArgs("o", "w", new Set(["--ephemeral"]), null, null, [])).includes("--ephemeral"));
+  });
+  test("Claude runs without tools", () => {
+    const a = plain(t.buildClaudeArgs("sys", new Set()));
+    assert.equal(a[a.indexOf("--tools") + 1], "");
+    assert.equal(a[a.indexOf("--system-prompt") + 1], "sys");
+  });
+  test("cmd.exe metacharacters are refused (BatBadBut)", () => {
+    assert.equal(t.cmdUnsafeArg(["-p", "plain text, with: punctuation (ok)"]), null);
+    for (const bad of ["a & calc", "a | b", "x > y", "50% off", "^", "hi!", "line\nbreak", 'say "x" & y'])
+      assert.equal(t.cmdUnsafeArg(["ok", bad]), bad);
+    assert.equal(t.cmdUnsafeArg(undefined), null);
+  });
+});
+
+describe("Windows output decoding", () => {
+  const gbk = Uint8Array.from(Buffer.from("cfb5cdb3d5d2b2bbb5bdd6b8b6a8b5c4c2b7beb6", "hex")); // 系统找不到指定的路径
+  test("UTF-8 first", () => assert.equal(t.decodeOutput(new TextEncoder().encode("错误 error"), true), "错误 error"));
+  test("GBK console output on Windows", () => assert.equal(t.decodeOutput(gbk, true), "系统找不到指定的路径"));
+  test("empty", () => assert.equal(t.decodeOutput(new Uint8Array(0), true), ""));
+});
+
+describe("proxy", () => {
+  test("system proxy → CLI environment (macOS)", () => {
+    const e = plain(t.proxyEnvFromInfo({ type: "http", host: "127.0.0.1", port: 7897 }, false));
+    assert.equal(e.HTTPS_PROXY, "http://127.0.0.1:7897");
+    assert.equal(e.https_proxy, "http://127.0.0.1:7897");
+    assert.equal(e.no_proxy, "localhost,127.0.0.1,::1");
+  });
+  test("Windows sets each variable once (names are case-insensitive there)", () => {
+    const e = plain(t.proxyEnvFromInfo({ type: "socks", host: "::1", port: 1080 }, true));
+    assert.equal(e.ALL_PROXY, "socks5h://[::1]:1080");
+    assert.ok(!("https_proxy" in e) && !("no_proxy" in e));
+    assert.equal(e.NO_PROXY, "localhost,127.0.0.1,::1");
+  });
+  test("no proxy", () => {
+    assert.deepEqual(plain(t.proxyEnvFromInfo({ type: "direct", host: "", port: 0 }, false)), {});
+    assert.deepEqual(plain(t.proxyEnvFromInfo(null, false)), {});
+  });
+  test("recognises dead-proxy errors", () => {
+    for (const s of ["error: tunnel error: unsuccessful", "由于目标计算机积极拒绝，无法连接。 (os error 10061)",
+      "httpx.ConnectError: [Errno 61] Connection refused", "ProxyError('Cannot connect to proxy.')"])
+      assert.ok(t.isProxyFailure(s), s);
+    assert.ok(!t.isProxyFailure("model not found"));
+    assert.match(t.friendlyError("tunnel error"), /^代理连接失败/);
+  });
+});
+
+describe("whole-document segment guards", () => {
+  test("placeholders survive translation", () => {
+    assert.equal(t.normalizePlaceholders("｛V1｝ and <style id=“2”>x</ style >"), "{v1} and <style id='2'>x</style>");
+    assert.ok(t.placeholdersIntact("a {v1} b {v2}", "乙 {v2} 甲 {v1}"));
+    assert.ok(!t.placeholdersIntact("a {v1} b {v2}", "甲 {v1}"));
+  });
+  test("references, fragments, formulas and garbled text are left as printed", () => {
+    const ref = "Smith, J. (2019). Trade credit and supply chains. Management Science 65(3), 1234–1250.";
+    assert.ok(t.isReferenceLike(ref));
+    assert.ok(!t.isReferenceLike("We study how trade credit affects inventory decisions in a two-echelon supply chain."));
+    assert.ok(t.isFragment("ycara") && t.isFragment("(C.1)") && t.isFragment("{v1}S"));
+    assert.ok(!t.isFragment("This sentence is long enough to be real text."));
+    assert.ok(t.isFormulaDense("{v1} = {v2} + {v3} {v4} {v5} {v6} and"));
+    assert.equal(t.segmentGuard("The value \uFFFD is bounded by the constraint above."), "garbled");
+    assert.equal(t.segmentGuard(ref), "refs");
+    assert.equal(t.segmentGuard("We study how trade credit affects inventory decisions."), null);
+    assert.equal(load({ prefs: { skipReferences: false } }).t.segmentGuard(ref), null);
+  });
+});
+
+describe("math", () => {
+  const kinds = (s) => plain(t.splitMath(s)).map((x) => x.t + ":" + x.v);
+  test("inline and display math", () => {
+    assert.deepEqual(kinds("so $2a$ and $$x^2$$"), ["text:so ", "math:2a", "text: and ", "dmath:x^2"]);
+    assert.deepEqual(kinds("\\(a\\) then \\[b\\]"), ["math:a", "text: then ", "dmath:b"]);
+  });
+  test("money stays text", () => {
+    assert.deepEqual(kinds("costs $5 and $10"), ["text:costs $5 and $10"]);
+    assert.deepEqual(kinds("$5$10"), ["text:$5$10"]);
+  });
+  test("looksMathy", () => {
+    assert.ok(t.looksMathy("where π = p − c ≥ 0 and q ∈ Q"));
+    assert.ok(!t.looksMathy("We thank the editor and two anonymous referees for their comments."));
+  });
+  test("bundled KaTeX renders MathML", () => {
+    const ctx = vm.createContext({});
+    vm.runInContext(read("content/lib/katex.min.js"), ctx);
+    const html = ctx.katex.renderToString("\\frac{a}{b}^2", { output: "mathml", throwOnError: false });
+    assert.match(html, /<math/);
+    assert.ok(!html.includes("katex-error"));
+  });
+});
+
+describe("Q&A prompt", () => {
+  test("includes the context and only the last 6 turns", () => {
+    const history = Array.from({ length: 9 }, (_, i) => ({ q: "q" + i, a: "a" + i }));
+    const p = t.buildQAPrompt({ title: "T", paragraph: "P", translation: "译", history, question: "  why?  " });
+    assert.match(p, /Paper title: T/);
+    assert.match(p, /"""\nP\n"""/);
+    assert.ok(!p.includes("Q: q2") && p.includes("Q: q3") && p.includes("Q: q8"));
+    assert.ok(p.endsWith("Reader's question: why?"));
+  });
+});
+
+describe("translation memo", () => {
+  test("key changes with model, target language and glossary", () => {
+    const a = load({ prefs: { codexModel: "gpt-a" } }).t, b = load({ prefs: { codexModel: "gpt-b" } }).t;
+    assert.equal(a.memoKey("t", "codex", "x"), a.memoKey("t", "codex", "x"));
+    assert.notEqual(a.memoKey("t", "codex", "x"), b.memoKey("t", "codex", "x"));
+    assert.notEqual(a.memoKey("t", "codex", "x"), a.memoKey("v", "codex", "x"));
+    assert.notEqual(load({ prefs: { glossary: "a=b" } }).t.memoKey("t", "google", "x"), load().t.memoKey("t", "google", "x"));
+    assert.notEqual(load({ prefs: { targetLang: "ja" } }).t.memoKey("t", "google", "x"), load().t.memoKey("t", "google", "x"));
+  });
+});
+
+describe("updates", () => {
+  test("cmpVersion", () => {
+    assert.equal(t.cmpVersion("0.7.10", "0.7.9"), 1);
+    assert.equal(t.cmpVersion("0.9.5", "0.10.0"), -1);
+    assert.equal(t.cmpVersion("1.0", "1.0.0"), 0);
+  });
+  test("latestUpdate", () => {
+    assert.equal(t.latestUpdate([{ version: "0.7.9" }, { version: "0.7.10" }, {}, null]).version, "0.7.10");
+    assert.equal(t.latestUpdate([]), null);
+    assert.equal(t.latestUpdate(undefined), null);
+  });
+  test("progress text", () => {
+    assert.equal(t.fmtDuration(65000), "1分05秒");
+    assert.equal(t.fmtDuration(9000), "9秒");
+    assert.equal(t.formatProgress({ pct: 50, elapsedMs: 60000 }), "50% · 已用 1分00秒 · 约剩 1分00秒");
+  });
+  test("translation attachments", () => {
+    assert.ok(t.isTranslationTitle("双语对照（左右） · Google", "x.pdf"));
+    assert.ok(t.isTranslationTitle("", "paper.dual.pdf"));
+    assert.ok(!t.isTranslationTitle("Paper", "paper.pdf"));
+    assert.equal(t.engineFromTitle("双语对照（左右） · Google"), "Google");
+  });
+});
+
+describe("local HTTP endpoints", () => {
+  const req = (data, headers = {}) => ({ method: "POST", headers, data: typeof data === "string" ? data : JSON.stringify(data) });
+  test("translate bridge requires its token", async () => {
+    const { t: x } = load({ prefs: { bridgeToken: "zt-secret" } });
+    assert.equal((await x.handleTranslateRequest(req({ text: "hi" })))[0], 401);
+    assert.equal((await x.handleTranslateRequest(req({ text: "hi" }, { Authorization: "Bearer wrong" })))[0], 401);
+    assert.equal((await x.handleTranslateRequest(req({}, { Authorization: "Bearer zt-secret" })))[0], 400);
+  });
+  test("MCP: disabled, token, JSON-RPC", async () => {
+    assert.equal((await load({ prefs: { mcpEnabled: false } }).t.handleMcpRequest(req({})))[0], 404);
+    const locked = load({ prefs: { mcpEnabled: true, mcpToken: "tok" } }).t;
+    assert.equal((await locked.handleMcpRequest(req({ jsonrpc: "2.0", id: 1, method: "ping" })))[0], 401);
+    assert.equal((await locked.handleMcpRequest(req({ jsonrpc: "2.0", id: 1, method: "ping" }, { authorization: "Bearer tok" })))[0], 200);
+
+    const x = load({ prefs: { mcpEnabled: true, mcpToken: "" }, version: "9.9.9" }).t;
+    const call = async (body) => { const [code, , text] = await x.handleMcpRequest(req(body)); return [code, text ? JSON.parse(text) : null]; };
+    const [c1, init] = await call({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    assert.equal(c1, 200);
+    assert.equal(init.result.serverInfo.version, "9.9.9");
+    const [, list] = await call({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    assert.ok(list.result.tools.length >= 3);
+    for (const tool of list.result.tools) assert.ok(tool.name && tool.inputSchema, tool.name);
+    const [, nf] = await call({ jsonrpc: "2.0", id: 3, method: "nope" });
+    assert.equal(nf.error.code, -32601);
+    assert.equal((await call({ jsonrpc: "2.0", method: "notifications/initialized" }))[0], 202);
+    assert.equal((await x.handleMcpRequest(req("{not json")))[0], 400);
+    const [, batch] = await call([{ jsonrpc: "2.0", id: 4, method: "ping" }, { jsonrpc: "2.0", method: "n" }]);
+    assert.deepEqual(batch, [{ jsonrpc: "2.0", id: 4, result: {} }]);
+  });
+});
+
+// ------------------------------------------------------------------ paragraph detection
+/** Zotero-style char list from rows of text: [x0, x1, yBottom, height, text]. PDF space: y grows upward. */
+function page(rows) {
+  const chars = [];
+  for (const [x0, x1, y, h, text] of rows) {
+    const w = (x1 - x0) / text.length;
+    [...text].forEach((c, i) => chars.push({ c, rect: [x0 + i * w, y, x0 + (i + 1) * w, y + h], spaceAfter: false }));
+    chars[chars.length - 1].lineBreakAfter = true;
+  }
+  return chars;
+}
+const line = (s) => (s + " ").repeat(12).slice(0, 60);
+function twoParagraphs(step, h = 10) {
+  const rows = [];
+  let y = 700;
+  const add = (x0, x1, text) => { rows.push([x0, x1, y, h, text]); y -= step; };
+  for (let i = 0; i < 4; i++) add(72, 540, line("first" + i));
+  add(72, 300, "first end.");
+  add(90, 540, line("second0"));                       // indented first line
+  for (let i = 1; i < 4; i++) add(72, 540, line("second" + i));
+  add(72, 260, "second end.");
+  return page(rows);
+}
+const rowY = (i, step) => 700 - i * step + 5;
+
+describe("paragraph detection", () => {
+  for (const [name, step] of [["single-spaced", 12], ["double-spaced manuscript", 24]]) {
+    test(name + ": a click selects its whole paragraph", () => {
+      const chars = twoParagraphs(step);
+      const p2 = t.findParagraph(chars, 300, rowY(7, step));
+      assert.ok(p2.text.startsWith("second0") && p2.text.includes("second end."), p2.text);
+      assert.ok(!p2.text.includes("first"));
+      const p1 = t.findParagraph(chars, 200, rowY(1, step));
+      assert.ok(p1.text.startsWith("first0") && p1.text.trim().endsWith("first end."), p1.text);
+      assert.ok(!p1.text.includes("second"));
+    });
+  }
+  test("a header in a larger font is not part of the paragraph", () => {
+    const chars = page([[72, 300, 712, 14, "2. Model"], [72, 540, 696, 10, line("body0")], [72, 540, 684, 10, line("body1")], [72, 400, 672, 10, "body end."]]);
+    const p = t.findParagraph(chars, 200, 690);
+    assert.ok(p.text.startsWith("body0") && !p.text.includes("Model"), p.text);
+  });
+  test("nothing near the click", () => {
+    assert.equal(t.findParagraph(twoParagraphs(12), 300, 100), null);
+    assert.equal(t.findParagraph([], 1, 1), null);
+  });
+});
