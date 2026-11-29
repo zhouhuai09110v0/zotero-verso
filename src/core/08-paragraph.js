@@ -290,12 +290,13 @@
       m._rect = c.para.rect;
       return m;
     });
+    const dark = prefersDark(doc);
     const box = doc.createElement("div");
     box.id = id;
     box.className = "clitrans-para-box";
     box.style.cssText =
       "position:absolute;z-index:9999;box-sizing:border-box;padding:11px 14px 10px;border-radius:8px;" +
-      "background:" + UI.tealSoft + ";border-left:5px solid " + UI.teal + ";" +
+      "background:" + (dark ? THEMES.tealDark.card : UI.tealSoft) + ";border-left:5px solid " + (dark ? THEMES.tealDark.accent : UI.teal) + ";" +
       "box-shadow:0 8px 24px rgba(0,0,0,.20);";
     // positions follow the page: zooming resizes the page div, which re-runs place()
     const place = () => {
@@ -333,7 +334,7 @@
     }
     const panel = buildTranslatePanel(doc, {
       source, attachmentID: reader.itemID, pageLabel: view.pageLabel || String(idx + 1),
-      engine: paraEngine(), auto: true, theme: "teal", onClose: close, note: contNote,
+      engine: paraEngine(), auto: true, theme: dark ? "tealDark" : "teal", onClose: close, note: contNote,
       // the picture shows only the clicked part: a paragraph joined across a break is translated from text
       vision: contNote ? null : { snapshot: () => snapshotPage(view, para.rect, w) },
       qa: {

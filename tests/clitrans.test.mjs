@@ -746,3 +746,29 @@ describe("Claude streaming and the document queue", () => {
     x.docSlotDone();
   });
 });
+
+describe("word lookup and card style", () => {
+  test("single words only", () => {
+    for (const w of ["inventory", "well-being", "don't", "Bullwhip"]) assert.ok(t.isSingleWord(w), w);
+    for (const w of ["two words", "x", "3D", "供应链", "a".repeat(40)]) assert.ok(!t.isSingleWord(w), w);
+  });
+  test("dictionary entries: phonetic and up to two definitions for up to three parts of speech", () => {
+    const d = [{ word: "inventory", phonetics: [{}, { text: "/ɪnˈvɛn.tə.ɹi/" }], meanings: [
+      { partOfSpeech: "noun", definitions: [{ definition: "The stock on hand." }, { definition: "A list." }, { definition: "Third." }] },
+      { partOfSpeech: "verb", definitions: [{ definition: "To take stock." }] }] },
+      { word: "inventory", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "ignored, two already" }] }, { partOfSpeech: "adjective", definitions: [] }] }];
+    assert.deepEqual(plain(t.parseDictionary(d)), { phonetic: "/ɪnˈvɛn.tə.ɹi/", meanings: [
+      { pos: "noun", defs: ["The stock on hand.", "A list."] }, { pos: "verb", defs: ["To take stock."] }] });
+    assert.equal(t.parseDictionary({ title: "No Definitions Found" }), null);
+    assert.equal(t.parseDictionary("not json"), null);
+  });
+  test("a missing word or no network gives no dictionary, quietly", async () => {
+    const { t: x } = load({ zotero: { HTTP: { request: async () => { const e = new Error("404"); e.status = 404; throw e; } } } });
+    assert.equal(await x.lookupWord("qwzxv"), null);
+  });
+  test("card text size from the setting", () => {
+    assert.equal(load().t.cardFontSize(), 14.5);
+    assert.equal(load({ prefs: { cardFontSize: "xl" } }).t.cardFontSize(), 18);
+    assert.equal(load({ prefs: { cardFontSize: "s" } }).t.cardFontSize(), 13);
+  });
+});

@@ -369,4 +369,11 @@ var VERSO_EN = {
   "同时进行的整篇翻译": "Parallel document translations",
   "Claude 边生成边显示": "Show Claude answers as they are written",
   "多选条目整篇翻译时依次排队；同时运行太多会占满 CPU 和额度。": "Several selected papers wait in line; running many at once uses up CPU and quota.",
+  // ---- word lookup, card size
+  "选中单个英文单词时，在译文下方显示音标、词性和英文释义": "For a single selected English word, show its pronunciation, part of speech and English definitions under the translation",
+  "卡片字号": "Card text size",
+  "小": "Small",
+  "标准": "Normal",
+  "大": "Large",
+  "特大": "Extra large",
 };

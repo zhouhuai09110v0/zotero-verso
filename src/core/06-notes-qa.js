@@ -292,7 +292,7 @@
       b.style.cssText = who === "q"
         ? "align-self:flex-end;max-width:88%;padding:6px 10px;border-radius:10px 10px 2px 10px;font-size:13.5px;line-height:1.55;" +
           "background:" + T.onBg + ";color:" + T.onFg + ";white-space:pre-wrap;word-break:break-word;"
-        : "align-self:stretch;padding:8px 11px;border-radius:2px 10px 10px 10px;font-size:13.8px;line-height:1.65;" +
+        : "align-self:stretch;padding:8px 11px;border-radius:2px 10px 10px 10px;font-size:" + (cardFontSize() - 0.7) + "px;line-height:1.65;" +
           "background:rgba(255,255,255,.78);color:#1C1B19;word-break:break-word;user-select:text;-moz-user-select:text;cursor:text;";
       if (text != null) b.textContent = text;
       log.appendChild(b);

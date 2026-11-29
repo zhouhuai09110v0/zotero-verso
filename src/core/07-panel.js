@@ -3,7 +3,47 @@
   const THEMES = {
     dark: { fg: "#FFFFFF", sub: "rgba(255,255,255,.62)", line: "rgba(255,255,255,.26)", onBg: "#FFFFFF", onFg: UI.ink, accent: UI.red },
     teal: { fg: UI.tealText, sub: "rgba(11,74,74,.66)", line: "rgba(15,110,110,.34)", onBg: UI.teal, onFg: "#FFFFFF", accent: UI.teal },
+    // the paragraph card when Zotero / the system is in dark mode
+    tealDark: { fg: "#D6EFEA", sub: "rgba(214,239,234,.62)", line: "rgba(120,200,190,.32)", onBg: "#3BA89D", onFg: "#0C1F1D", accent: "#3BA89D", card: "#15302D" },
   };
+  function prefersDark(doc) {
+    try { return !!doc.defaultView.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) { return false; }
+  }
+  /** Card text size from the setting: small / normal / large / extra large. */
+  function cardFontSize() { return { s: 13, l: 16, xl: 18 }[pref("cardFontSize")] || 14.5; }
+
+  // ---- single words: phonetics and English definitions under the translation (dictionaryapi.dev, free)
+  /** Pure */
+  function isSingleWord(text) { return /^[A-Za-z][A-Za-z'’-]{1,29}$/.test(String(text || "").trim()); }
+  /** Pure: { phonetic, meanings: [{ pos, defs }] } from the Free Dictionary API, or null. */
+  function parseDictionary(d) {
+    if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { return null; } }
+    const entries = Array.isArray(d) ? d : [];
+    if (!entries.length) return null;
+    const phonetic = entries.map((e) => e.phonetic || ((e.phonetics || []).find((p) => p && p.text) || {}).text).find(Boolean) || "";
+    const byPos = new Map();
+    for (const e of entries) for (const m of e.meanings || []) {
+      if (!m || !m.partOfSpeech) continue;
+      const list = byPos.get(m.partOfSpeech) || [];
+      for (const x of m.definitions || []) if (x && x.definition && list.length < 2) list.push(String(x.definition).trim());
+      byPos.set(m.partOfSpeech, list);
+    }
+    const meanings = [...byPos].filter(([, defs]) => defs.length).slice(0, 3).map(([pos, defs]) => ({ pos, defs }));
+    return meanings.length || phonetic ? { phonetic, meanings } : null;
+  }
+  const dictCache = new Map();
+  async function lookupWord(word) {
+    word = String(word).trim().toLowerCase();
+    if (dictCache.has(word)) return dictCache.get(word);
+    let out = null;
+    try {
+      const x = await Zotero.HTTP.request("GET", "https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(word),
+        { responseType: "json", timeout: 6000, errorDelayIntervals: [], errorDelayMax: 0 });
+      out = parseDictionary(x.response);
+    } catch (e) { /* not in the dictionary, or offline: the translation is enough */ }
+    dictCache.set(word, out);
+    return out;
+  }
   function anim(el, frames, opts) {
     try { return el.animate(frames, opts); } catch (e) { return null; }
   }
@@ -26,7 +66,7 @@
     root.style.cssText = "font-family:system-ui,sans-serif;text-align:left;color:" + T.fg + ";";
     const result = doc.createElement("div");
     result.style.cssText =
-      "font-size:14.5px;line-height:1.7;max-height:280px;overflow:auto;white-space:pre-wrap;" +
+      "font-size:" + cardFontSize() + "px;line-height:1.7;max-height:280px;overflow:auto;white-space:pre-wrap;" +
       "word-break:break-word;user-select:text;-moz-user-select:text;cursor:text;";
     const loader = doc.createElement("div");
     loader.style.cssText = "display:none;padding:5px 0 3px;";
@@ -44,6 +84,7 @@
     acts.style.cssText = "display:flex;gap:5px;align-items:center;margin-left:auto;";
 
     let current = { engine: null, text: "" };
+    let dictShown = false;
     let runSeq = 0; // only the latest click may update the panel
     const engineBtns = {};
     const paint = (eng) => {
@@ -93,6 +134,23 @@
         if (viaImage || splitMath(clean).some((x) => x.t !== "text")) result.appendChild(renderAnswer(doc, clean));
         else result.textContent = clean;
         if (!streamed) anim(result, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "ease-out" });
+        if (!dictShown && pref("wordLookup") !== false && isSingleWord(source)) {
+          dictShown = true;
+          lookupWord(source).then((dict) => {
+            if (!dict) return;
+            const box = doc.createElement("div");
+            box.style.cssText = "margin-top:7px;padding-top:6px;border-top:1px dashed " + T.line + ";font-size:12.5px;line-height:1.55;color:" + T.sub + ";";
+            if (dict.phonetic) { const p = doc.createElement("div"); p.textContent = dict.phonetic; p.style.cssText = "font-family:ui-monospace,monospace;color:" + T.fg + ";"; box.appendChild(p); }
+            for (const m of dict.meanings) {
+              const row = doc.createElement("div");
+              const pos = doc.createElement("i");
+              pos.textContent = m.pos + " ";
+              row.append(pos, doc.createTextNode(m.defs.join(" · ")));
+              box.appendChild(row);
+            }
+            root.insertBefore(box, foot);
+          });
+        }
         status.textContent = "Verso · " + engineLabel(eng) + (viaImage ? tr(" · 看图") : "") + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s" + (note ? " · " + note : "");
       } catch (e) {
         if (seq !== runSeq) { LOG(e); return; }

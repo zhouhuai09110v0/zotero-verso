@@ -59,3 +59,5 @@ pref("extensions.zotero.clitrans.annotationEngine", "");
 pref("extensions.zotero.clitrans.metadataEngine", "");
 pref("extensions.zotero.clitrans.claudeStream", true);
 pref("extensions.zotero.clitrans.docParallel", 1);
+pref("extensions.zotero.clitrans.wordLookup", true);
+pref("extensions.zotero.clitrans.cardFontSize", "m");
