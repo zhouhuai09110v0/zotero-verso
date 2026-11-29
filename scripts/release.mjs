@@ -182,18 +182,28 @@ async function verifyOnline(v = readJSON("manifest.json").version) {
     GitHub: `https://raw.githubusercontent.com/${REPO}/main/update.json`,
     jsDelivr: `https://cdn.jsdelivr.net/gh/${REPO}@main/update.json`,
   };
-  const purge = async () => { try { await fetch(`https://purge.jsdelivr.net/gh/${REPO}@main/update.json`); } catch (e) {} };
-  say(`▸ Waiting for both update sources to list ${v} (up to 6 minutes)`);
+  // jsDelivr throttles repeated purges of one file: purge again only once its "throttlingReset" has passed
+  let nextPurge = 0;
+  const purge = async () => {
+    if (Date.now() < nextPurge) return;
+    try {
+      const r = await (await fetch(`https://purge.jsdelivr.net/gh/${REPO}@main/update.json`)).json();
+      const info = Object.values((r && r.paths) || {})[0] || {};
+      nextPurge = Date.now() + (info.throttled ? (Number(info.throttlingReset) || 60) + 2 : 90) * 1000;
+      if (info.throttled) say(`  jsDelivr purge throttled, next try in ${Math.round((nextPurge - Date.now()) / 1000)} s`);
+    } catch (e) { nextPurge = Date.now() + 60000; }
+  };
+  say(`▸ Waiting for the update sources to list ${v} (GitHub required, jsDelivr best effort; up to 6 minutes)`);
   const t0 = Date.now();
   let seen = {};
   for (let round = 0; Date.now() - t0 < 6 * 60 * 1000; round++) {
-    if (round % 4 === 0) await purge();
+    if (seen.jsDelivr !== v) await purge();
     seen = Object.fromEntries(await Promise.all(Object.entries(sources).map(async ([k, u]) => [k, await listed(u)])));
     say(`  ${Math.round((Date.now() - t0) / 1000)}s  ` + Object.entries(seen).map(([k, s]) => k + " " + s).join(" · "));
     if (Object.values(seen).every((s) => s === v)) break;
     await sleep(15000);
   }
-  if (!Object.values(seen).every((s) => s === v)) fail("not every source lists " + v + " yet; run verify-online again later");
+  if (seen.GitHub !== v) fail("GitHub does not list " + v + " yet; run verify-online again later");
 
   const r = await fetch(updateLink(v) + "?t=" + Date.now());
   if (!r.ok) fail(`${updateLink(v)} → HTTP ${r.status}`);
@@ -203,14 +213,16 @@ async function verifyOnline(v = readJSON("manifest.json").version) {
   fs.unlinkSync(tmp);
   const want = readJSON("update.json").addons[ADDON_ID].updates.find((u) => u.version === v).update_hash.replace("sha256:", "");
   if (got !== want) fail(`downloaded ${xpiName(v)} has sha256 ${got}, update.json says ${want}`);
-  say(`\n✓ ${v} is live: GitHub and jsDelivr list it, the downloaded .xpi matches its hash.`);
+  say(`\n✓ ${v} is live: GitHub lists it and the downloaded .xpi matches its hash.`);
+  if (seen.jsDelivr !== v) say(`! jsDelivr (the fallback mirror) still serves ${seen.jsDelivr}: its branch cache can take up to 12 hours. Users who reach GitHub update now; the rest a little later.`);
   say("  Users get it from Zotero → 设置 → Verso → 检查更新 (or the daily check).");
 }
 
 // ------------------------------------------------------------------- main
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmd || cmd === "-h" || cmd === "--help") {
-  say(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 19).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  const src = fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1);
+  say(src.slice(0, src.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
 } else if (cmd === "test") runTests();
 else if (cmd === "check") check();
 else if (cmd === "verify-online") await verifyOnline(rest[0]);
