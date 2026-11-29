@@ -52,7 +52,7 @@
   // ------------------------------------------------- paragraph Q&A (ask an LLM about this paragraph)
   // Borrowed from llm-for-zotero: quick-action prompts, answers grounded in the paper (title, abstract,
   // the page around the paragraph), follow-up questions, saving an exchange to the item's note.
-  const QA_ENGINES = ["codex", "claude", "gemini", "deepseek"];
+  const QA_ENGINES = ["codex", "claude", "gemini", "deepseek", "openai"];
   const QA_QUICK = [
     ["解释这一段", "请解释这一段在说什么，抓住核心观点和论证逻辑。"],
     ["公式 / 符号", "这一段里的公式、符号或变量分别是什么意思？逐个说明，并解释公式表达的含义。", "para"],
@@ -267,7 +267,7 @@
         b.style.background = on ? T.onBg : "transparent"; b.style.color = on ? T.onFg : T.fg; b.style.borderColor = on ? T.onBg : T.line;
       }
     };
-    for (const k of QA_ENGINES) {
+    for (const k of QA_ENGINES.filter((e) => e !== "openai" || openaiConfigured())) {
       engBtns[k] = mkPill(doc, ENGINES[k].label, () => { engine = k; paintEng(); });
       engBtns[k].style.fontSize = "11.5px"; engBtns[k].style.padding = "2px 9px";
       meta.appendChild(engBtns[k]);

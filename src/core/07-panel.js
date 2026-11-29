@@ -103,7 +103,7 @@
       }
     };
 
-    for (const k of Object.keys(ENGINES)) {
+    for (const k of Object.keys(ENGINES).filter((e) => e !== "openai" || openaiConfigured())) {
       engineBtns[k] = mkPill(doc, ENGINES[k].label, () => run(k));
       foot.appendChild(engineBtns[k]);
     }

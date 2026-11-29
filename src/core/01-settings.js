@@ -40,7 +40,7 @@
   // ------------------------------------------------------------ API keys
   // Kept in Zotero's login manager (stored encrypted, like Firefox's saved passwords) instead of as plain
   // text in prefs.js. Reads come from an in-memory copy; keys saved by older versions are moved at start-up.
-  const SECRET_NAMES = ["deepseekApiKey", "geminiApiKey"];
+  const SECRET_NAMES = ["deepseekApiKey", "geminiApiKey", "openaiApiKey"];
   const SECRET_HOST = "chrome://verso";
   const secretCache = new Map();
   function loginManager() { try { return (env.Services && env.Services.logins) || null; } catch (e) { return null; } }

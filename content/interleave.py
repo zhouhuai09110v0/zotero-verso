@@ -407,8 +407,8 @@ def linearize(tokens, em, depth=0, frac_flag=None):
     return re.sub(r"\s*(=|≤|≥|≠|≈|∈|∉|⊂|⊆|≡|→|&lt;|&gt;)\s*", r" \1 ", out)
 
 
-VISION_ENGINES = ("codex", "claude", "gemini", "deepseek")
-VISION_NAME = {"codex": "GPT", "claude": "Claude", "gemini": "Gemini", "deepseek": "DeepSeek"}  # the plugin sets CLITRANS_VISION only when the channel can see
+VISION_ENGINES = ("codex", "claude", "gemini", "deepseek", "openai")
+VISION_NAME = {"codex": "GPT", "claude": "Claude", "gemini": "Gemini", "deepseek": "DeepSeek", "openai": "AI"}  # the plugin sets CLITRANS_VISION only when the channel can see
 TEXT_FONTS = set()  # fonts that carry the running text of this document: never "math" by name
 BROKEN_FONTS = set()  # math fonts whose text layer lies ("(" extracted as "b", ")" as "#"): use the picture
 BAD_TOKS = set()  # (x0, y0) of glyphs from BROKEN_FONTS (tokens get copied, so not by id)

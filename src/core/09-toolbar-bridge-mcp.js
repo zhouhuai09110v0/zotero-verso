@@ -85,6 +85,7 @@
     if (m.includes("claude")) return "claude";
     if (m.includes("gemini")) return "gemini";
     if (m.includes("deepseek")) return "deepseek";
+    if (m === "openai" || m === "custom") return "openai";
     if (m.includes("codex") || m.includes("gpt")) return "codex";
     return null;
   }
@@ -142,7 +143,7 @@
     {
       name: "translate_text",
       description: "Translate text with the plugin's engines (google is free and fast; codex/claude use local CLIs; gemini uses an API key or CLI).",
-      inputSchema: { type: "object", properties: { text: { type: "string" }, engine: { type: "string", enum: ["google", "codex", "claude", "deepseek", "gemini"] } }, required: ["text"] },
+      inputSchema: { type: "object", properties: { text: { type: "string" }, engine: { type: "string", enum: ["google", "codex", "claude", "deepseek", "gemini", "openai"] } }, required: ["text"] },
     },
   ];
 
@@ -335,7 +336,7 @@
     E[PATHS.chat] = makeEndpoint(["POST"], handleChatRequest);
     E[PATHS.translate] = makeEndpoint(["POST"], handleTranslateRequest);
     E[PATHS.models] = makeEndpoint(["GET"], async () => [200, "application/json", JSON.stringify({
-      object: "list", data: ["codex", "claude", "gemini", "deepseek"].map((id) => ({ id, object: "model", owned_by: "local-cli" })),
+      object: "list", data: ["codex", "claude", "gemini", "deepseek", "openai"].map((id) => ({ id, object: "model", owned_by: "local-cli" })),
     })]);
     E[PATHS.mcp] = makeEndpoint(["POST", "GET"], handleMcpRequest);
   }

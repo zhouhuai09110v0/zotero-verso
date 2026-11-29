@@ -282,6 +282,38 @@
         : "✗ Gemini 未配置 — 安装并登录 Antigravity，或在下方填写 Gemini API Key");
     lines.push(secret("deepseekApiKey") ? "✓ DeepSeek：API Key（" + deepseekModel() + "）"
       : "✗ DeepSeek 未配置 — 在 platform.deepseek.com 申请 API Key 后填在下方（国内可直连）");
+    lines.push(openaiConfigured() ? "✓ " + openaiLabel() + "：" + openaiModel() + " @ " + openaiBase()
+      : "– " + tr("自定义模型未配置（可选：通义千问、Kimi、智谱、硅基流动、本机 Ollama 等）"));
     return lines.join("\n");
+  }
+
+  // ---- "copy diagnostics": what a bug report needs, without keys, tokens or the user's name
+  /** Pure: hides secrets and the home folder in a diagnostics text. */
+  function redact(text, home) {
+    let s = String(text || "");
+    if (home && home.length > 3) s = s.split(home).join("~");
+    return s.replace(/\b(sk-|zt-|gho_|ghp_|AIza|Bearer\s+)[\w.-]{6,}/g, "$1***");
+  }
+  const DIAG_PREFS = ["defaultEngine", "paraEngine", "qaEngine", "docLayout", "targetLang", "uiLanguage", "codexModel", "codexEffort",
+    "codexLite", "codexAppServer", "claudeModel", "agyModel", "geminiModel", "deepseekModel", "openaiPreset", "openaiBaseURL",
+    "openaiModel", "openaiVision", "cliUseSystemProxy", "useMirror", "translateFigures", "paraAcrossColumns", "paraVisionFormulas",
+    "mcpEnabled", "maxParallelCli", "cliTimeoutSec"];
+  async function diagnostics() {
+    const S = env.Services || {};
+    const lines = [];
+    let os = IS_WIN ? "Windows" : IS_MAC ? "macOS" : "Linux";
+    try { os += " " + S.sysinfo.getProperty("version") + " " + S.sysinfo.getProperty("arch"); } catch (e) {}
+    lines.push("Verso " + (env.version || "?") + " · Zotero " + (Zotero.version || "?") + " · " + os + " · locale " + (Zotero.locale || "?") + " · UI " + uiLang());
+    lines.push("Prefs: " + DIAG_PREFS.map((k) => k + "=" + JSON.stringify(pref(k) === undefined ? null : pref(k))).join(", "));
+    lines.push("Keys: " + SECRET_NAMES.map((k) => k + (secret(k) ? " ✓" : " –")).join(", ") + " · MCP token " + ((pref("mcpToken") || "").trim() ? "✓" : "–"));
+    try { lines.push("Proxy: " + ((await proxyLabel()) || "none")); } catch (e) { lines.push("Proxy: ?"); }
+    lines.push("Codex app-server: " + (codexSrv && !codexSrv.dead ? "running" : "not running") + ", failed starts " + codexSrvFailures +
+      " · running processes " + liveProcs.size + " · document jobs " + docJobs.size);
+    try {
+      const envText = await Promise.race([checkEnvironment(), sleep(20000).then(() => "(environment check timed out)")]);
+      lines.push("", "Environment:", envText);
+    } catch (e) { lines.push("", "Environment: " + ((e && e.message) || e)); }
+    lines.push("", "Recent errors (" + recentErrors.length + "):", ...(recentErrors.length ? recentErrors : ["none"]));
+    return redact(lines.join("\n"), homeDir());
   }
 

@@ -164,23 +164,111 @@
     } finally { deepseekActive--; }
   }
 
+  // ------------------------------------------------- custom engine: any OpenAI-compatible API
+  // Qwen, Kimi, Zhipu GLM, SiliconFlow, Volcano Ark, OpenRouter… or a model running on this computer
+  // (Ollama, LM Studio). Presets only fill in the address; "List models" shows what the key can use.
+  const OPENAI_PRESETS = {
+    qwen: { name: "通义千问", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", site: "bailian.console.aliyun.com" },
+    kimi: { name: "Kimi", base: "https://api.moonshot.cn/v1", site: "platform.moonshot.cn" },
+    glm: { name: "智谱 GLM", base: "https://open.bigmodel.cn/api/paas/v4", site: "open.bigmodel.cn" },
+    siliconflow: { name: "硅基流动", base: "https://api.siliconflow.cn/v1", site: "cloud.siliconflow.cn" },
+    ark: { name: "火山方舟", base: "https://ark.cn-beijing.volces.com/api/v3", site: "console.volcengine.com/ark" },
+    openrouter: { name: "OpenRouter", base: "https://openrouter.ai/api/v1", site: "openrouter.ai" },
+    ollama: { name: "Ollama", base: "http://localhost:11434/v1", local: true },
+    lmstudio: { name: "LM Studio", base: "http://localhost:1234/v1", local: true },
+  };
+  function openaiBase() { return String(pref("openaiBaseURL") || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, ""); }
+  function openaiModel() { return String(pref("openaiModel") || "").trim(); }
+  function openaiLabel() {
+    const own = String(pref("openaiName") || "").trim();
+    const preset = OPENAI_PRESETS[pref("openaiPreset")];
+    return own || (preset ? tr(preset.name) : tr("自定义"));
+  }
+  function openaiConfigured() { return !!(openaiBase() && openaiModel()); }
+  /** Pure: a local server (Ollama, LM Studio) needs no key. */
+  function isLocalURL(url) { return /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(url || "")); }
+  /** Pure: OpenAI chat-completions body, optional base64 PNGs; `extra` adds provider switches. */
+  function buildChatBody(model, system, user, imagesB64, extra) {
+    const messages = [];
+    if (system) messages.push({ role: "system", content: system });
+    const content = imagesB64 && imagesB64.length
+      ? [{ type: "text", text: user }].concat(imagesB64.map((b) => ({ type: "image_url", image_url: { url: "data:image/png;base64," + b } })))
+      : user;
+    messages.push({ role: "user", content });
+    return Object.assign({ model, messages, temperature: 0.2, stream: false }, extra || {});
+  }
+  /** Pure: what an HTTP error from an OpenAI-compatible API means for the user. */
+  function openaiErrorText(name, status, detail) {
+    const why = { 400: "请求格式不被接受（检查模型名）", 401: "API Key 无效", 403: "没有权限使用这个模型", 404: "接口地址或模型名不对",
+      402: "账户余额不足", 422: "参数不被接受（检查模型名）", 429: "请求太频繁或额度用完", 500: "服务器内部错误", 502: "服务器暂时不可用",
+      503: "服务器繁忙" }[status];
+    return tr("{0} 调用失败", name) + (status ? "（" + status + "）" : "") + "：" + (why ? tr(why) : "") + (detail ? (why ? " · " : "") + String(detail).slice(0, 200) : "");
+  }
+  let openaiActive = 0;
+  async function callOpenAI(system, user, images) {
+    const base = openaiBase(), model = openaiModel(), name = openaiLabel();
+    if (!base || !model) throw new Error(tr("自定义模型未配置：请在 Zotero 设置 → Verso →「引擎」里填写接口地址和模型名"));
+    const key = secret("openaiApiKey");
+    if (!key && !isLocalURL(base)) throw new Error(tr("{0} 需要 API Key：请在 Zotero 设置 → Verso →「引擎」里填写", name));
+    const b64 = [];
+    for (const img of images || []) b64.push(await fileBase64(img));
+    const body = buildChatBody(model, system, user, b64);
+    const headers = { "Content-Type": "application/json" };
+    if (key) headers.Authorization = "Bearer " + key;
+    while (openaiActive >= 4) await sleep(50);
+    openaiActive++;
+    try {
+      let lastErr;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        let x;
+        try {
+          x = await Zotero.HTTP.request("POST", base + "/chat/completions", {
+            body: JSON.stringify(body), headers, responseType: "json", timeout: 180000, errorDelayIntervals: [], errorDelayMax: 0,
+          });
+        } catch (e) {
+          lastErr = e;
+          const status = e && e.status;
+          if (status === 429 || status === 500 || status === 502 || status === 503) { await sleep(1500 * 2 ** attempt); continue; }
+          let detail = "";
+          try { const r = e.xmlhttp && e.xmlhttp.response; detail = (r && r.error && (r.error.message || r.error)) || ""; } catch (e2) {}
+          if (!status) throw new Error(tr("{0} 连接失败：", name) + String((e && e.message) || e).slice(0, 160) +
+            (isLocalURL(base) ? tr("。请确认本机的模型程序（Ollama / LM Studio）正在运行。") : tr("。请检查网络和接口地址。")));
+          throw new Error(openaiErrorText(name, status, typeof detail === "string" ? detail : JSON.stringify(detail)));
+        }
+        return parseOpenAIResponse(x.response, name);
+      }
+      throw new Error(openaiErrorText(name, lastErr && lastErr.status, tr("重试多次仍失败，请稍后再试")));
+    } finally { openaiActive--; }
+  }
+  /** Pure: the answer of a chat completion (reasoning models may wrap thoughts in <think>…</think>). */
+  function parseOpenAIResponse(d, name) {
+    if (typeof d === "string") d = JSON.parse(d);
+    const ch = d && Array.isArray(d.choices) ? d.choices[0] : null;
+    let text = ch && ch.message && typeof ch.message.content === "string" ? ch.message.content : "";
+    text = text.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, "").trim();
+    if (text) return text;
+    throw new Error(tr("{0} 没有返回内容", name || "API") + (ch && ch.finish_reason ? "（" + ch.finish_reason + "）" : ""));
+  }
+
   /** Pure: [{id, description}] from DeepSeek's /models or Gemini's models.list response. */
   function parseModelList(engine, d) {
     if (typeof d === "string") d = JSON.parse(d);
-    if (engine === "deepseek")
+    if (engine === "deepseek" || engine === "openai")
       return (d && Array.isArray(d.data) ? d.data : []).filter((m) => m && m.id).map((m) => ({ id: String(m.id), description: m.owned_by || "" }));
     return (d && Array.isArray(d.models) ? d.models : [])
       .filter((m) => m && m.name && (!m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent")))
       .map((m) => ({ id: String(m.name).replace(/^models\//, ""), description: m.displayName || "" }))
       .filter((m) => /gemini/i.test(m.id) && !/embedding|aqa|imagen|veo|tts|live|image-generation/i.test(m.id));
   }
-  /** Models the API key can use (DeepSeek or the Gemini API). */
+  /** Models the API key can use (DeepSeek, the Gemini API or the custom engine). */
   async function listApiModels(engine) {
-    const key = secret(engine === "deepseek" ? "deepseekApiKey" : "geminiApiKey");
-    const label = engine === "deepseek" ? "DeepSeek" : "Gemini";
-    if (!key) throw new Error("请先填写 " + label + " API Key");
-    const url = engine === "deepseek" ? deepseekBase() + "/models" : "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
-    const headers = engine === "deepseek" ? { Authorization: "Bearer " + key } : { "x-goog-api-key": key };
+    const key = secret(engine === "deepseek" ? "deepseekApiKey" : engine === "openai" ? "openaiApiKey" : "geminiApiKey");
+    const label = engine === "deepseek" ? "DeepSeek" : engine === "openai" ? openaiLabel() : "Gemini";
+    if (engine === "openai" && !openaiBase()) throw new Error(tr("请先填写接口地址"));
+    if (!key && !(engine === "openai" && isLocalURL(openaiBase()))) throw new Error(tr("请先填写 {0} API Key", label));
+    const url = engine === "deepseek" ? deepseekBase() + "/models" : engine === "openai" ? openaiBase() + "/models"
+      : "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+    const headers = engine === "gemini" ? { "x-goog-api-key": key } : key ? { Authorization: "Bearer " + key } : {};
     let x;
     try {
       x = await Zotero.HTTP.request("GET", url, { headers, responseType: "json", timeout: 20000, errorDelayIntervals: [], errorDelayMax: 0 });

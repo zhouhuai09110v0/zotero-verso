@@ -15,6 +15,7 @@
         : geminiChannel() === "agy" ? "Antigravity CLI " + resolveTool("agy") + "（" + agyModel() + "）"
           : resolveTool("gemini"),
       deepseek: secret("deepseekApiKey") ? "API Key（" + deepseekModel() + "）" : "",
+      openai: openaiConfigured() ? openaiLabel() + "（" + openaiModel() + " @ " + openaiBase() + "）" : "",
       bridge: bridgeBaseURL(), mcp,
       claudeMcpCmd: "claude mcp add --scope user --transport http zotero-library " + mcp + hdr,
       codexMcpCmd: "codex mcp add zotero-library --url " + mcp,
@@ -27,8 +28,8 @@
     detachAllReaders, translate, translateDocument, relayoutDocument, runningDocJobs, cancelDocJobs, killAllProcesses, saveToNote, selfTest, describeSetup,
     setupEnvironment, checkEnvironment, findPython, IS_WIN,
     checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, stopCodexServer: () => stopCodexServer(), version: env.version,
-    getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree,
-    resolveTool, ENGINES, LAYOUTS, engineLabel, docLayout, listCodexModels,
+    getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree, diagnostics,
+    resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels,
     // exported for tests
     _t: {
       parseGlossary, glossaryForText, glossaryToCSV, translatorSystemPrompt, cleanSelection,
@@ -36,7 +37,7 @@
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

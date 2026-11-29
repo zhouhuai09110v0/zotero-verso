@@ -50,6 +50,7 @@
     if (/^Claude/i.test(lbl)) return "claude";
     if (/^Gemini/i.test(lbl)) return "gemini";
     if (/^DeepSeek/i.test(lbl)) return "deepseek";
+    if (lbl && lbl.startsWith(openaiLabel())) return "openai";
     if (/^Google/i.test(lbl)) return "google";
     return ENGINES[pref("docEngine")] ? pref("docEngine") : "google";
   }

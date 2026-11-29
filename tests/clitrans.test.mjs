@@ -544,3 +544,67 @@ describe("GPT through the Codex app-server", () => {
     assert.ok(fake.log.spawns[0].join(" ").includes("-c mcp_servers.node_repl.enabled=false"));
   });
 });
+
+describe("custom engine (OpenAI-compatible API)", () => {
+  const http = (handler) => {
+    const calls = [];
+    return { calls, zotero: { HTTP: { request: async (method, url, opts) => { calls.push({ method, url, opts }); return handler(method, url, opts); } } } };
+  };
+  test("sends a chat completion to the configured address and model", async () => {
+    const h = http(() => ({ response: { choices: [{ message: { content: "<think>hmm</think>\n译文" } }] } }));
+    const { t: x, mod } = load({ zotero: h.zotero, prefs: { openaiBaseURL: "https://api.example.cn/v1/", openaiModel: "m-1", openaiApiKey: "sk-abcdefgh" } });
+    assert.equal(await x.callOpenAI("SYS", "hello"), "译文");
+    const c = h.calls[0];
+    assert.equal(c.url, "https://api.example.cn/v1/chat/completions");
+    assert.equal(c.opts.headers.Authorization, "Bearer sk-abcdefgh");
+    const body = JSON.parse(c.opts.body);
+    assert.equal(body.model, "m-1");
+    assert.deepEqual(body.messages[0], { role: "system", content: "SYS" });
+    assert.equal(mod.engineLabel("openai"), "自定义（m-1）");
+    assert.equal(await mod.translate("hello world", "openai", { fresh: true }), "译文");
+  });
+  test("a local server (Ollama) needs no key; a remote one does", async () => {
+    const h = http(() => ({ response: { choices: [{ message: { content: "ok" } }] } }));
+    const { t: local } = load({ zotero: h.zotero, prefs: { openaiBaseURL: "http://localhost:11434/v1", openaiModel: "qwen2.5", openaiPreset: "ollama" } });
+    assert.equal(await local.callOpenAI("", "hi"), "ok");
+    assert.equal(h.calls[0].opts.headers.Authorization, undefined);
+    const { t: remote } = load({ zotero: h.zotero, prefs: { openaiBaseURL: "https://api.moonshot.cn/v1", openaiModel: "k", openaiPreset: "kimi" } });
+    await assert.rejects(remote.callOpenAI("", "hi"), /Kimi 需要 API Key/);
+    const { t: none } = load({ zotero: h.zotero });
+    await assert.rejects(none.callOpenAI("", "hi"), /自定义模型未配置/);
+  });
+  test("HTTP errors say what to do", async () => {
+    const h = http(() => { const e = new Error("HTTP 401"); e.status = 401; e.xmlhttp = { response: { error: { message: "Incorrect API key" } } }; throw e; });
+    const { t: x } = load({ zotero: h.zotero, prefs: { openaiBaseURL: "https://open.bigmodel.cn/api/paas/v4", openaiModel: "glm", openaiApiKey: "k1234567", openaiPreset: "glm" } });
+    await assert.rejects(x.callOpenAI("", "hi"), /智谱 GLM 调用失败（401）：API Key 无效 · Incorrect API key/);
+  });
+  test("pure helpers", () => {
+    assert.ok(t.isLocalURL("http://127.0.0.1:1234/v1") && t.isLocalURL("http://localhost:11434/v1") && !t.isLocalURL("https://api.deepseek.com"));
+    assert.deepEqual(plain(t.buildChatBody("m", "", "u", ["QQ=="])).messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,QQ==" } });
+    assert.throws(() => t.parseOpenAIResponse({ choices: [{ message: { content: "" }, finish_reason: "length" }] }, "X"), /X 没有返回内容（length）/);
+    assert.equal(load({ prefs: { openaiName: "我的模型" } }).t.openaiLabel(), "我的模型");
+    assert.equal(load({ prefs: { openaiPreset: "qwen" }, locale: "en-US" }).t.openaiLabel(), "Qwen");
+  });
+  test("its button only shows once configured", () => {
+    assert.equal(load().mod.ENGINES.openai.label, "自定义");
+    assert.ok(Object.keys(load().mod.ENGINES).includes("openai"));
+  });
+});
+
+describe("diagnostics", () => {
+  test("hide keys, tokens and the home folder", () => {
+    const text = "path /Users/alice/Zotero key sk-1234567890abcdef zt-abcdefghij Bearer abcdefghijk AIzaSyABCDEFGH";
+    const r = t.redact(text, "/Users/alice");
+    assert.equal(r, "path ~/Zotero key sk-*** zt-*** Bearer *** AIza***");
+  });
+  test("errors passed to the log are kept (last 20), plain messages are not", () => {
+    const { t: x } = load();
+    x.log("just a message");
+    assert.deepEqual(plain(x.recentErrors()), []);
+    for (let i = 0; i < 25; i++) x.log("step", i, new Error("boom " + i));
+    const errs = plain(x.recentErrors());
+    assert.equal(errs.length, 20);
+    assert.match(errs[0], /step 5 Error: boom 5$/);
+    assert.match(errs[19], /boom 24$/);
+  });
+});

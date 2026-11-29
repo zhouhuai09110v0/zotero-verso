@@ -80,8 +80,33 @@
     document.getElementById("clitrans-test-claude").addEventListener("command", test("claude"));
     document.getElementById("clitrans-test-gemini").addEventListener("command", test("gemini"));
     document.getElementById("clitrans-test-deepseek").addEventListener("command", test("deepseek"));
+    document.getElementById("clitrans-test-openai").addEventListener("command", test("openai"));
+    // custom engine: a provider fills in its address (and a name), the user picks a model
+    const preset = document.getElementById("clitrans-openai-preset");
+    preset.addEventListener("command", () => {
+      const p = api.OPENAI_PRESETS && api.OPENAI_PRESETS[preset.value];
+      if (!p) return;
+      const base = document.getElementById("clitrans-openai-base");
+      base.value = p.base;
+      Zotero.Prefs.set("clitrans.openaiBaseURL", p.base);
+      out.textContent = tr("已填入 {0} 的接口地址。", tr(p.name)) + (p.local ? tr("本机模型不需要 API Key，点「读取可用模型」选择已下载的模型。")
+        : tr("到 {0} 申请 API Key 填在下面，再点「读取可用模型」。", p.site));
+    });
+    // ---- diagnostics for bug reports
+    document.getElementById("clitrans-diag").addEventListener("command", async () => {
+      const btn = document.getElementById("clitrans-diag");
+      btn.disabled = true;
+      updOut.hidden = false;
+      updOut.textContent = tr("正在收集诊断信息…");
+      try {
+        const text = await api.diagnostics();
+        Zotero.Utilities.Internal.copyTextToClipboard(text);
+        updOut.textContent = tr("✓ 已复制到剪贴板，可以直接粘贴给作者：") + "\n\n" + text;
+      } catch (e) { updOut.textContent = "⚠️ " + ((e && e.message) || e); }
+      finally { btn.disabled = false; }
+    });
     // ---- API keys live in the login manager, not in prefs: bound by hand
-    for (const [id, name] of [["clitrans-gemini-key", "geminiApiKey"], ["clitrans-deepseek-key", "deepseekApiKey"]]) {
+    for (const [id, name] of [["clitrans-gemini-key", "geminiApiKey"], ["clitrans-deepseek-key", "deepseekApiKey"], ["clitrans-openai-key", "openaiApiKey"]]) {
       const input = document.getElementById(id);
       if (!input) continue;
       input.value = api.getSecret(name);
@@ -116,6 +141,7 @@
     document.getElementById("clitrans-codex-models").addEventListener("command", fillModels("codex", "Codex", () => api.listCodexModels()));
     document.getElementById("clitrans-gemini-models").addEventListener("command", fillModels("gemini", "Gemini API", () => api.listApiModels("gemini")));
     document.getElementById("clitrans-deepseek-models").addEventListener("command", fillModels("deepseek", "DeepSeek", () => api.listApiModels("deepseek")));
+    document.getElementById("clitrans-openai-models").addEventListener("command", fillModels("openai", tr("自定义模型"), () => api.listApiModels("openai")));
     const envOut = document.getElementById("clitrans-env-out");
     let busy = false;
     document.getElementById("clitrans-env-check").addEventListener("command", async () => {
@@ -150,6 +176,7 @@
         "Codex: " + (s.codex || tr("未找到")) + "\nClaude Code: " + (s.claude || tr("未找到")) +
         "\nGemini: " + (s.gemini || tr("未配置（填 API Key 或安装 Gemini CLI）")) +
         "\nDeepSeek: " + (s.deepseek || tr("未配置（填 DeepSeek API Key）")) +
+        "\n" + tr("自定义模型") + ": " + (s.openai || tr("未配置（可选）")) +
         "\npdf2zh_next: " + (s.pdf2zh || tr("未找到")) + "\n" + tr("本地接口：") + s.bridge;
     });
   }

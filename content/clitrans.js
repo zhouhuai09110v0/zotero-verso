@@ -9,8 +9,15 @@ function createCLITrans(env) {
   "use strict";
   const { Zotero } = env;
   const PREF = "clitrans.";
+  // the last errors, for "copy diagnostics"
+  const recentErrors = [];
   const LOG = (...a) => {
-    try { Zotero.debug("[CLITrans] " + a.map(String).join(" ")); } catch (e) {}
+    const text = a.map(String).join(" ");
+    try { Zotero.debug("[CLITrans] " + text); } catch (e) {}
+    if (a.some((x) => x instanceof Error || (x && typeof x === "object" && "message" in x && "stack" in x))) {
+      recentErrors.push(new Date().toISOString().slice(0, 19).replace("T", " ") + "  " + text.slice(0, 400));
+      if (recentErrors.length > 20) recentErrors.shift();
+    }
   };
 
   // ---------------------------------------------------------------- prefs
@@ -55,7 +62,7 @@ function createCLITrans(env) {
   // ------------------------------------------------------------ API keys
   // Kept in Zotero's login manager (stored encrypted, like Firefox's saved passwords) instead of as plain
   // text in prefs.js. Reads come from an in-memory copy; keys saved by older versions are moved at start-up.
-  const SECRET_NAMES = ["deepseekApiKey", "geminiApiKey"];
+  const SECRET_NAMES = ["deepseekApiKey", "geminiApiKey", "openaiApiKey"];
   const SECRET_HOST = "chrome://verso";
   const secretCache = new Map();
   function loginManager() { try { return (env.Services && env.Services.logins) || null; } catch (e) { return null; } }
@@ -337,23 +344,111 @@ function createCLITrans(env) {
     } finally { deepseekActive--; }
   }
 
+  // ------------------------------------------------- custom engine: any OpenAI-compatible API
+  // Qwen, Kimi, Zhipu GLM, SiliconFlow, Volcano Ark, OpenRouter… or a model running on this computer
+  // (Ollama, LM Studio). Presets only fill in the address; "List models" shows what the key can use.
+  const OPENAI_PRESETS = {
+    qwen: { name: "通义千问", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", site: "bailian.console.aliyun.com" },
+    kimi: { name: "Kimi", base: "https://api.moonshot.cn/v1", site: "platform.moonshot.cn" },
+    glm: { name: "智谱 GLM", base: "https://open.bigmodel.cn/api/paas/v4", site: "open.bigmodel.cn" },
+    siliconflow: { name: "硅基流动", base: "https://api.siliconflow.cn/v1", site: "cloud.siliconflow.cn" },
+    ark: { name: "火山方舟", base: "https://ark.cn-beijing.volces.com/api/v3", site: "console.volcengine.com/ark" },
+    openrouter: { name: "OpenRouter", base: "https://openrouter.ai/api/v1", site: "openrouter.ai" },
+    ollama: { name: "Ollama", base: "http://localhost:11434/v1", local: true },
+    lmstudio: { name: "LM Studio", base: "http://localhost:1234/v1", local: true },
+  };
+  function openaiBase() { return String(pref("openaiBaseURL") || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, ""); }
+  function openaiModel() { return String(pref("openaiModel") || "").trim(); }
+  function openaiLabel() {
+    const own = String(pref("openaiName") || "").trim();
+    const preset = OPENAI_PRESETS[pref("openaiPreset")];
+    return own || (preset ? tr(preset.name) : tr("自定义"));
+  }
+  function openaiConfigured() { return !!(openaiBase() && openaiModel()); }
+  /** Pure: a local server (Ollama, LM Studio) needs no key. */
+  function isLocalURL(url) { return /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(url || "")); }
+  /** Pure: OpenAI chat-completions body, optional base64 PNGs; `extra` adds provider switches. */
+  function buildChatBody(model, system, user, imagesB64, extra) {
+    const messages = [];
+    if (system) messages.push({ role: "system", content: system });
+    const content = imagesB64 && imagesB64.length
+      ? [{ type: "text", text: user }].concat(imagesB64.map((b) => ({ type: "image_url", image_url: { url: "data:image/png;base64," + b } })))
+      : user;
+    messages.push({ role: "user", content });
+    return Object.assign({ model, messages, temperature: 0.2, stream: false }, extra || {});
+  }
+  /** Pure: what an HTTP error from an OpenAI-compatible API means for the user. */
+  function openaiErrorText(name, status, detail) {
+    const why = { 400: "请求格式不被接受（检查模型名）", 401: "API Key 无效", 403: "没有权限使用这个模型", 404: "接口地址或模型名不对",
+      402: "账户余额不足", 422: "参数不被接受（检查模型名）", 429: "请求太频繁或额度用完", 500: "服务器内部错误", 502: "服务器暂时不可用",
+      503: "服务器繁忙" }[status];
+    return tr("{0} 调用失败", name) + (status ? "（" + status + "）" : "") + "：" + (why ? tr(why) : "") + (detail ? (why ? " · " : "") + String(detail).slice(0, 200) : "");
+  }
+  let openaiActive = 0;
+  async function callOpenAI(system, user, images) {
+    const base = openaiBase(), model = openaiModel(), name = openaiLabel();
+    if (!base || !model) throw new Error(tr("自定义模型未配置：请在 Zotero 设置 → Verso →「引擎」里填写接口地址和模型名"));
+    const key = secret("openaiApiKey");
+    if (!key && !isLocalURL(base)) throw new Error(tr("{0} 需要 API Key：请在 Zotero 设置 → Verso →「引擎」里填写", name));
+    const b64 = [];
+    for (const img of images || []) b64.push(await fileBase64(img));
+    const body = buildChatBody(model, system, user, b64);
+    const headers = { "Content-Type": "application/json" };
+    if (key) headers.Authorization = "Bearer " + key;
+    while (openaiActive >= 4) await sleep(50);
+    openaiActive++;
+    try {
+      let lastErr;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        let x;
+        try {
+          x = await Zotero.HTTP.request("POST", base + "/chat/completions", {
+            body: JSON.stringify(body), headers, responseType: "json", timeout: 180000, errorDelayIntervals: [], errorDelayMax: 0,
+          });
+        } catch (e) {
+          lastErr = e;
+          const status = e && e.status;
+          if (status === 429 || status === 500 || status === 502 || status === 503) { await sleep(1500 * 2 ** attempt); continue; }
+          let detail = "";
+          try { const r = e.xmlhttp && e.xmlhttp.response; detail = (r && r.error && (r.error.message || r.error)) || ""; } catch (e2) {}
+          if (!status) throw new Error(tr("{0} 连接失败：", name) + String((e && e.message) || e).slice(0, 160) +
+            (isLocalURL(base) ? tr("。请确认本机的模型程序（Ollama / LM Studio）正在运行。") : tr("。请检查网络和接口地址。")));
+          throw new Error(openaiErrorText(name, status, typeof detail === "string" ? detail : JSON.stringify(detail)));
+        }
+        return parseOpenAIResponse(x.response, name);
+      }
+      throw new Error(openaiErrorText(name, lastErr && lastErr.status, tr("重试多次仍失败，请稍后再试")));
+    } finally { openaiActive--; }
+  }
+  /** Pure: the answer of a chat completion (reasoning models may wrap thoughts in <think>…</think>). */
+  function parseOpenAIResponse(d, name) {
+    if (typeof d === "string") d = JSON.parse(d);
+    const ch = d && Array.isArray(d.choices) ? d.choices[0] : null;
+    let text = ch && ch.message && typeof ch.message.content === "string" ? ch.message.content : "";
+    text = text.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, "").trim();
+    if (text) return text;
+    throw new Error(tr("{0} 没有返回内容", name || "API") + (ch && ch.finish_reason ? "（" + ch.finish_reason + "）" : ""));
+  }
+
   /** Pure: [{id, description}] from DeepSeek's /models or Gemini's models.list response. */
   function parseModelList(engine, d) {
     if (typeof d === "string") d = JSON.parse(d);
-    if (engine === "deepseek")
+    if (engine === "deepseek" || engine === "openai")
       return (d && Array.isArray(d.data) ? d.data : []).filter((m) => m && m.id).map((m) => ({ id: String(m.id), description: m.owned_by || "" }));
     return (d && Array.isArray(d.models) ? d.models : [])
       .filter((m) => m && m.name && (!m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent")))
       .map((m) => ({ id: String(m.name).replace(/^models\//, ""), description: m.displayName || "" }))
       .filter((m) => /gemini/i.test(m.id) && !/embedding|aqa|imagen|veo|tts|live|image-generation/i.test(m.id));
   }
-  /** Models the API key can use (DeepSeek or the Gemini API). */
+  /** Models the API key can use (DeepSeek, the Gemini API or the custom engine). */
   async function listApiModels(engine) {
-    const key = secret(engine === "deepseek" ? "deepseekApiKey" : "geminiApiKey");
-    const label = engine === "deepseek" ? "DeepSeek" : "Gemini";
-    if (!key) throw new Error("请先填写 " + label + " API Key");
-    const url = engine === "deepseek" ? deepseekBase() + "/models" : "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
-    const headers = engine === "deepseek" ? { Authorization: "Bearer " + key } : { "x-goog-api-key": key };
+    const key = secret(engine === "deepseek" ? "deepseekApiKey" : engine === "openai" ? "openaiApiKey" : "geminiApiKey");
+    const label = engine === "deepseek" ? "DeepSeek" : engine === "openai" ? openaiLabel() : "Gemini";
+    if (engine === "openai" && !openaiBase()) throw new Error(tr("请先填写接口地址"));
+    if (!key && !(engine === "openai" && isLocalURL(openaiBase()))) throw new Error(tr("请先填写 {0} API Key", label));
+    const url = engine === "deepseek" ? deepseekBase() + "/models" : engine === "openai" ? openaiBase() + "/models"
+      : "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+    const headers = engine === "gemini" ? { "x-goog-api-key": key } : key ? { Authorization: "Bearer " + key } : {};
     let x;
     try {
       x = await Zotero.HTTP.request("GET", url, { headers, responseType: "json", timeout: 20000, errorDelayIntervals: [], errorDelayMax: 0 });
@@ -1095,12 +1190,14 @@ function createCLITrans(env) {
     if (engine === "codex" || engine === "claude") return true;
     if (engine === "gemini") { const ch = geminiChannel(); return ch === "api" || ch === "agy"; }
     if (engine === "deepseek") return deepseekCanSee();
+    if (engine === "openai") return openaiConfigured() && pref("openaiVision") === true;
     return false;
   }
   function callVision(engine, system, user, images, opts) {
     if (engine === "claude") return callClaudeVision(system, user, images);
     if (engine === "gemini") return callGemini(system, user, images);
     if (engine === "deepseek") return callDeepSeek(system, user, images);
+    if (engine === "openai") return callOpenAI(system, user, images);
     return callCodex(system, user, images, opts);
   }
 
@@ -1110,6 +1207,7 @@ function createCLITrans(env) {
     claude: { label: "Claude", free: false, llm: true, cli: true },
     gemini: { label: "Gemini", free: false, llm: true },
     deepseek: { label: "DeepSeek", free: false, llm: true },
+    openai: { get label() { return openaiLabel(); }, free: false, llm: true, custom: true },
   };
   function engineLabel(engine) {
     const e = ENGINES[engine];
@@ -1118,6 +1216,7 @@ function createCLITrans(env) {
     if (engine === "claude") return e.label + "（" + (pref("claudeModel") || "默认") + "）";
     if (engine === "gemini") return e.label + "（" + (geminiChannel() === "agy" ? agyModel() : geminiModel()) + "）";
     if (engine === "deepseek") return e.label + "（" + deepseekModel() + "）";
+    if (engine === "openai") return e.label + "（" + (openaiModel() || "?") + "）";
     return e.label;
   }
   /** Engines removed in 0.3.0 (microsoft, siliconflow) may still be stored in prefs. */
@@ -1131,6 +1230,7 @@ function createCLITrans(env) {
     if (engine === "claude") return callClaude(system, user);
     if (engine === "gemini") return callGemini(system, user);
     if (engine === "deepseek") return callDeepSeek(system, user);
+    if (engine === "openai") return callOpenAI(system, user);
     throw new Error("未知引擎：" + engine);
   }
 
@@ -1140,8 +1240,8 @@ function createCLITrans(env) {
   const MEMO_MAX = 500;
   /** What makes two translations interchangeable. */
   function memoKey(kind, engine, text) {
-    const model = { codex: "codexModel", claude: "claudeModel", deepseek: "deepseekModel", gemini: "geminiModel" }[engine];
-    return [kind, engine, model ? pref(model) || "" : "", engine === "gemini" ? geminiChannel() || "" : "",
+    const model = { codex: "codexModel", claude: "claudeModel", deepseek: "deepseekModel", gemini: "geminiModel", openai: "openaiModel" }[engine];
+    return [kind, engine, model ? pref(model) || "" : "", engine === "gemini" ? geminiChannel() || "" : engine === "openai" ? openaiBase() : "",
       pref("targetLang") || "", pref("targetLangName") || "", pref("glossary") || "", text].join("\u0001");
   }
   function memoGet(key) {
@@ -1197,6 +1297,7 @@ function createCLITrans(env) {
     claude: { items: 40, chars: 9000 },
     gemini: { items: 40, chars: 9000 },
     deepseek: { items: 40, chars: 9000 },
+    openai: { items: 30, chars: 7000 },
   };
   const queues = {};
   function enqueueBatch(engine, text) {
@@ -1515,7 +1616,7 @@ function createCLITrans(env) {
   // ------------------------------------------------- paragraph Q&A (ask an LLM about this paragraph)
   // Borrowed from llm-for-zotero: quick-action prompts, answers grounded in the paper (title, abstract,
   // the page around the paragraph), follow-up questions, saving an exchange to the item's note.
-  const QA_ENGINES = ["codex", "claude", "gemini", "deepseek"];
+  const QA_ENGINES = ["codex", "claude", "gemini", "deepseek", "openai"];
   const QA_QUICK = [
     ["解释这一段", "请解释这一段在说什么，抓住核心观点和论证逻辑。"],
     ["公式 / 符号", "这一段里的公式、符号或变量分别是什么意思？逐个说明，并解释公式表达的含义。", "para"],
@@ -1730,7 +1831,7 @@ function createCLITrans(env) {
         b.style.background = on ? T.onBg : "transparent"; b.style.color = on ? T.onFg : T.fg; b.style.borderColor = on ? T.onBg : T.line;
       }
     };
-    for (const k of QA_ENGINES) {
+    for (const k of QA_ENGINES.filter((e) => e !== "openai" || openaiConfigured())) {
       engBtns[k] = mkPill(doc, ENGINES[k].label, () => { engine = k; paintEng(); });
       engBtns[k].style.fontSize = "11.5px"; engBtns[k].style.padding = "2px 9px";
       meta.appendChild(engBtns[k]);
@@ -1932,7 +2033,7 @@ function createCLITrans(env) {
       }
     };
 
-    for (const k of Object.keys(ENGINES)) {
+    for (const k of Object.keys(ENGINES).filter((e) => e !== "openai" || openaiConfigured())) {
       engineBtns[k] = mkPill(doc, ENGINES[k].label, () => run(k));
       foot.appendChild(engineBtns[k]);
     }
@@ -2501,6 +2602,7 @@ function createCLITrans(env) {
     if (m.includes("claude")) return "claude";
     if (m.includes("gemini")) return "gemini";
     if (m.includes("deepseek")) return "deepseek";
+    if (m === "openai" || m === "custom") return "openai";
     if (m.includes("codex") || m.includes("gpt")) return "codex";
     return null;
   }
@@ -2558,7 +2660,7 @@ function createCLITrans(env) {
     {
       name: "translate_text",
       description: "Translate text with the plugin's engines (google is free and fast; codex/claude use local CLIs; gemini uses an API key or CLI).",
-      inputSchema: { type: "object", properties: { text: { type: "string" }, engine: { type: "string", enum: ["google", "codex", "claude", "deepseek", "gemini"] } }, required: ["text"] },
+      inputSchema: { type: "object", properties: { text: { type: "string" }, engine: { type: "string", enum: ["google", "codex", "claude", "deepseek", "gemini", "openai"] } }, required: ["text"] },
     },
   ];
 
@@ -2751,7 +2853,7 @@ function createCLITrans(env) {
     E[PATHS.chat] = makeEndpoint(["POST"], handleChatRequest);
     E[PATHS.translate] = makeEndpoint(["POST"], handleTranslateRequest);
     E[PATHS.models] = makeEndpoint(["GET"], async () => [200, "application/json", JSON.stringify({
-      object: "list", data: ["codex", "claude", "gemini", "deepseek"].map((id) => ({ id, object: "model", owned_by: "local-cli" })),
+      object: "list", data: ["codex", "claude", "gemini", "deepseek", "openai"].map((id) => ({ id, object: "model", owned_by: "local-cli" })),
     })]);
     E[PATHS.mcp] = makeEndpoint(["POST", "GET"], handleMcpRequest);
   }
@@ -2811,6 +2913,7 @@ function createCLITrans(env) {
     if (/^Claude/i.test(lbl)) return "claude";
     if (/^Gemini/i.test(lbl)) return "gemini";
     if (/^DeepSeek/i.test(lbl)) return "deepseek";
+    if (lbl && lbl.startsWith(openaiLabel())) return "openai";
     if (/^Google/i.test(lbl)) return "google";
     return ENGINES[pref("docEngine")] ? pref("docEngine") : "google";
   }
@@ -3488,7 +3591,39 @@ function createCLITrans(env) {
         : "✗ Gemini 未配置 — 安装并登录 Antigravity，或在下方填写 Gemini API Key");
     lines.push(secret("deepseekApiKey") ? "✓ DeepSeek：API Key（" + deepseekModel() + "）"
       : "✗ DeepSeek 未配置 — 在 platform.deepseek.com 申请 API Key 后填在下方（国内可直连）");
+    lines.push(openaiConfigured() ? "✓ " + openaiLabel() + "：" + openaiModel() + " @ " + openaiBase()
+      : "– " + tr("自定义模型未配置（可选：通义千问、Kimi、智谱、硅基流动、本机 Ollama 等）"));
     return lines.join("\n");
+  }
+
+  // ---- "copy diagnostics": what a bug report needs, without keys, tokens or the user's name
+  /** Pure: hides secrets and the home folder in a diagnostics text. */
+  function redact(text, home) {
+    let s = String(text || "");
+    if (home && home.length > 3) s = s.split(home).join("~");
+    return s.replace(/\b(sk-|zt-|gho_|ghp_|AIza|Bearer\s+)[\w.-]{6,}/g, "$1***");
+  }
+  const DIAG_PREFS = ["defaultEngine", "paraEngine", "qaEngine", "docLayout", "targetLang", "uiLanguage", "codexModel", "codexEffort",
+    "codexLite", "codexAppServer", "claudeModel", "agyModel", "geminiModel", "deepseekModel", "openaiPreset", "openaiBaseURL",
+    "openaiModel", "openaiVision", "cliUseSystemProxy", "useMirror", "translateFigures", "paraAcrossColumns", "paraVisionFormulas",
+    "mcpEnabled", "maxParallelCli", "cliTimeoutSec"];
+  async function diagnostics() {
+    const S = env.Services || {};
+    const lines = [];
+    let os = IS_WIN ? "Windows" : IS_MAC ? "macOS" : "Linux";
+    try { os += " " + S.sysinfo.getProperty("version") + " " + S.sysinfo.getProperty("arch"); } catch (e) {}
+    lines.push("Verso " + (env.version || "?") + " · Zotero " + (Zotero.version || "?") + " · " + os + " · locale " + (Zotero.locale || "?") + " · UI " + uiLang());
+    lines.push("Prefs: " + DIAG_PREFS.map((k) => k + "=" + JSON.stringify(pref(k) === undefined ? null : pref(k))).join(", "));
+    lines.push("Keys: " + SECRET_NAMES.map((k) => k + (secret(k) ? " ✓" : " –")).join(", ") + " · MCP token " + ((pref("mcpToken") || "").trim() ? "✓" : "–"));
+    try { lines.push("Proxy: " + ((await proxyLabel()) || "none")); } catch (e) { lines.push("Proxy: ?"); }
+    lines.push("Codex app-server: " + (codexSrv && !codexSrv.dead ? "running" : "not running") + ", failed starts " + codexSrvFailures +
+      " · running processes " + liveProcs.size + " · document jobs " + docJobs.size);
+    try {
+      const envText = await Promise.race([checkEnvironment(), sleep(20000).then(() => "(environment check timed out)")]);
+      lines.push("", "Environment:", envText);
+    } catch (e) { lines.push("", "Environment: " + ((e && e.message) || e)); }
+    lines.push("", "Recent errors (" + recentErrors.length + "):", ...(recentErrors.length ? recentErrors : ["none"]));
+    return redact(lines.join("\n"), homeDir());
   }
 
   // ------------------------------------------------------------ test helper
@@ -3508,6 +3643,7 @@ function createCLITrans(env) {
         : geminiChannel() === "agy" ? "Antigravity CLI " + resolveTool("agy") + "（" + agyModel() + "）"
           : resolveTool("gemini"),
       deepseek: secret("deepseekApiKey") ? "API Key（" + deepseekModel() + "）" : "",
+      openai: openaiConfigured() ? openaiLabel() + "（" + openaiModel() + " @ " + openaiBase() + "）" : "",
       bridge: bridgeBaseURL(), mcp,
       claudeMcpCmd: "claude mcp add --scope user --transport http zotero-library " + mcp + hdr,
       codexMcpCmd: "codex mcp add zotero-library --url " + mcp,
@@ -3520,8 +3656,8 @@ function createCLITrans(env) {
     detachAllReaders, translate, translateDocument, relayoutDocument, runningDocJobs, cancelDocJobs, killAllProcesses, saveToNote, selfTest, describeSetup,
     setupEnvironment, checkEnvironment, findPython, IS_WIN,
     checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, stopCodexServer: () => stopCodexServer(), version: env.version,
-    getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree,
-    resolveTool, ENGINES, LAYOUTS, engineLabel, docLayout, listCodexModels,
+    getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree, diagnostics,
+    resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels,
     // exported for tests
     _t: {
       parseGlossary, glossaryForText, glossaryToCSV, translatorSystemPrompt, cleanSelection,
@@ -3529,7 +3665,7 @@ function createCLITrans(env) {
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

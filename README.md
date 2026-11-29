@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.8-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.9-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.8.xpi`](verso-0.9.8.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.9.xpi`](verso-0.9.9.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -176,8 +176,11 @@
 | **Claude** | 走 Claude 订阅额度 | 本机已登录的 [Claude Code](https://claude.com/claude-code) | 译文质量高，支持看图识别公式 |
 | **Gemini** | 走订阅或 API 额度 | [Antigravity](https://antigravity.google/)（`agy`）或 Gemini API Key | 填 API Key 时没有命令行启动延迟 |
 | **DeepSeek** | 按用量付费，价格低 | [DeepSeek API Key](https://platform.deepseek.com/) | **国内可直连，不需要 VPN**；deepseek-flash 支持看图识别公式，deepseek-v4-pro 质量更好但不能看图 |
+| **自定义模型** | 看服务商；本机模型免费 | 任何 OpenAI 兼容接口：通义千问、Kimi、智谱 GLM、硅基流动、火山方舟、OpenRouter，或本机的 Ollama / LM Studio | 国内服务商多、价格低；本机模型**完全离线** |
 
 GPT、Claude 用的是你**本机已经登录的命令行工具**，走你自己的订阅额度，**不需要 API Key**。
+
+**自定义模型**：在 **Zotero 设置 → Verso →「引擎」→ 自定义模型** 里选服务商（自动填好接口地址），填 API Key，点「读取可用模型」选一个，再点「测试自定义模型」。用本机的 [Ollama](https://ollama.com/) 或 [LM Studio](https://lmstudio.ai/) 时不需要 API Key，论文内容不会离开你的电脑。模型能看图（如 qwen-vl、glm-4v）时勾选「这个模型能看图」，公式段落和图表问答就会发送截图。
 
 DeepSeek 用官方 API：在 [platform.deepseek.com](https://platform.deepseek.com/) 申请 API Key，填到 **Zotero 设置 → Verso → DeepSeek** 即可，点「测试 DeepSeek」检查是否可用。插件会关闭 DeepSeek 的「思考模式」，翻译更快、更省钱。
 
@@ -360,6 +363,10 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.9**
+- 新增「自定义模型」引擎：接入任何 OpenAI 兼容接口——通义千问、Kimi、智谱 GLM、硅基流动、火山方舟、OpenRouter，或本机运行的 Ollama / LM Studio（离线、免费，不需要 API Key）；选服务商自动填接口地址，可读取可用模型，可声明模型能看图；划词、段落、问答、整篇翻译都能用；
+- 「常规」页新增「复制诊断信息」：一键复制版本、系统、引擎状态、关键设置和最近的错误，反馈问题时直接粘贴（自动隐去 API Key、令牌和用户名）。
 
 **0.9.8**
 - 设置页分成「常规 / 翻译 / 引擎 / 整篇翻译 / 术语与 MCP」五个标签，重新打开时回到上次的标签；Zotero 设置里的搜索仍能找到所有选项；

@@ -4,8 +4,8 @@
   const MEMO_MAX = 500;
   /** What makes two translations interchangeable. */
   function memoKey(kind, engine, text) {
-    const model = { codex: "codexModel", claude: "claudeModel", deepseek: "deepseekModel", gemini: "geminiModel" }[engine];
-    return [kind, engine, model ? pref(model) || "" : "", engine === "gemini" ? geminiChannel() || "" : "",
+    const model = { codex: "codexModel", claude: "claudeModel", deepseek: "deepseekModel", gemini: "geminiModel", openai: "openaiModel" }[engine];
+    return [kind, engine, model ? pref(model) || "" : "", engine === "gemini" ? geminiChannel() || "" : engine === "openai" ? openaiBase() : "",
       pref("targetLang") || "", pref("targetLangName") || "", pref("glossary") || "", text].join("\u0001");
   }
   function memoGet(key) {
@@ -61,6 +61,7 @@
     claude: { items: 40, chars: 9000 },
     gemini: { items: 40, chars: 9000 },
     deepseek: { items: 40, chars: 9000 },
+    openai: { items: 30, chars: 7000 },
   };
   const queues = {};
   function enqueueBatch(engine, text) {

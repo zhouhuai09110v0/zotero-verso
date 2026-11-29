@@ -310,12 +310,14 @@
     if (engine === "codex" || engine === "claude") return true;
     if (engine === "gemini") { const ch = geminiChannel(); return ch === "api" || ch === "agy"; }
     if (engine === "deepseek") return deepseekCanSee();
+    if (engine === "openai") return openaiConfigured() && pref("openaiVision") === true;
     return false;
   }
   function callVision(engine, system, user, images, opts) {
     if (engine === "claude") return callClaudeVision(system, user, images);
     if (engine === "gemini") return callGemini(system, user, images);
     if (engine === "deepseek") return callDeepSeek(system, user, images);
+    if (engine === "openai") return callOpenAI(system, user, images);
     return callCodex(system, user, images, opts);
   }
 
@@ -325,6 +327,7 @@
     claude: { label: "Claude", free: false, llm: true, cli: true },
     gemini: { label: "Gemini", free: false, llm: true },
     deepseek: { label: "DeepSeek", free: false, llm: true },
+    openai: { get label() { return openaiLabel(); }, free: false, llm: true, custom: true },
   };
   function engineLabel(engine) {
     const e = ENGINES[engine];
@@ -333,6 +336,7 @@
     if (engine === "claude") return e.label + "（" + (pref("claudeModel") || "默认") + "）";
     if (engine === "gemini") return e.label + "（" + (geminiChannel() === "agy" ? agyModel() : geminiModel()) + "）";
     if (engine === "deepseek") return e.label + "（" + deepseekModel() + "）";
+    if (engine === "openai") return e.label + "（" + (openaiModel() || "?") + "）";
     return e.label;
   }
   /** Engines removed in 0.3.0 (microsoft, siliconflow) may still be stored in prefs. */
@@ -346,6 +350,7 @@
     if (engine === "claude") return callClaude(system, user);
     if (engine === "gemini") return callGemini(system, user);
     if (engine === "deepseek") return callDeepSeek(system, user);
+    if (engine === "openai") return callOpenAI(system, user);
     throw new Error("未知引擎：" + engine);
   }
 
