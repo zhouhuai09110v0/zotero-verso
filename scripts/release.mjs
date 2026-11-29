@@ -3,17 +3,17 @@
 //
 //   node scripts/release.mjs test                  run every test (Node + Python)
 //   node scripts/release.mjs check                 tests, and whether the latest .xpi was built from these sources
-//   node scripts/release.mjs 0.9.6 [options]       release 0.9.6
-//   node scripts/release.mjs verify-online [0.9.6] check that GitHub and jsDelivr serve the release
+//   node scripts/release.mjs x.y.z [options]       release x.y.z
+//   node scripts/release.mjs verify-online [x.y.z] check that GitHub and jsDelivr serve the release
 //
 // Release options:
-//   -m, --message "summary"   commit subject after "0.9.6: " (default: the first changelog bullet)
+//   -m, --message "summary"   commit subject after "x.y.z: " (default: the first changelog bullet)
 //   --trailer "Key: value"    extra commit trailer (repeatable), e.g. Co-Authored-By
 //   --push                    push main and the tag, purge jsDelivr, then wait until both update sources list it
 //   --dry-run                 do everything except commit, then put all files back
 //
-// Before releasing: write the changelog entry in README.md ("**0.9.6**" followed by "- …" lines).
-// The release bumps manifest.json, the README badge and download link, builds verso-0.9.6.xpi
+// Before releasing: write the changelog entry in README.md ("**x.y.z**" followed by "- …" lines).
+// The release bumps manifest.json, the README badge and download link, builds verso-x.y.z.xpi
 // (reproducible: same sources → same hash), appends it to update.json, runs the tests, commits and tags.
 import fs from "node:fs";
 import path from "node:path";

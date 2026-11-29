@@ -59,6 +59,7 @@
         <menuitem label="跟随默认引擎" value=""/><menuitem label="Google（免费）" value="google"/><menuitem label="GPT · Codex CLI" value="codex"/><menuitem label="Claude · Claude Code CLI" value="claude"/><menuitem label="Gemini" value="gemini"/><menuitem label="DeepSeek（API Key）" value="deepseek"/>
       </menupopup></menulist></html:div>
     <checkbox label="含公式的段落用截图翻译，译文里的公式按排版显示（GPT / Claude / Gemini / deepseek-flash；Google 仍按文字翻译）" preference="extensions.zotero.clitrans.paraVisionFormulas"/>
+    <checkbox label="段落跨栏、跨页时，自动接上另一栏 / 另一页的续文一起翻译（续文用虚线框标出）" preference="extensions.zotero.clitrans.paraAcrossColumns"/>
     <html:div class="hint" style="margin-left:0">在 PDF 阅读器里按住快捷键点击任意一段，只翻译这一段：原文会被圈出，译文卡片显示在它正下方，可换引擎、复制、存入笔记。再点一次同一段或点 ✕ 即可收起。修改快捷键后对新打开的文献立即生效。</html:div>
   </groupbox>
 
@@ -117,26 +118,28 @@
     <html:div class="row"><html:span class="k">agy 路径</html:span>
       <html:input type="text" placeholder="留空自动检测（~/.local/bin/agy）" preference="extensions.zotero.clitrans.agyPath"/></html:div>
     <html:div class="row"><html:span class="k">Gemini API Key</html:span>
-      <html:input type="password" placeholder="在 aistudio.google.com 申请；留空则改用本机 Gemini CLI" preference="extensions.zotero.clitrans.geminiApiKey"/></html:div>
+      <html:input type="password" id="clitrans-gemini-key" placeholder="在 aistudio.google.com 申请；留空则改用本机 Gemini CLI"/></html:div>
     <html:div class="row"><html:span class="k">Gemini 模型</html:span>
-      <menulist editable="true" preference="extensions.zotero.clitrans.geminiModel" style="flex:1"><menupopup>
+      <menulist id="clitrans-gemini-model" editable="true" preference="extensions.zotero.clitrans.geminiModel" style="flex:1"><menupopup id="clitrans-gemini-model-popup">
         <menuitem label="gemini-3.5-flash-lite（API Key 用，最快、最省）" value="gemini-3.5-flash-lite"/>
         <menuitem label="gemini-3.8-flash（质量更好）" value="gemini-3.8-flash"/>
         <menuitem label="gemini-2.5-flash-lite（旧版，仍可用）" value="gemini-2.5-flash-lite"/>
-      </menupopup></menulist></html:div>
+      </menupopup></menulist>
+      <button id="clitrans-gemini-models" label="读取可用模型"/></html:div>
     <html:div class="row"><html:span class="k">Gemini CLI 路径</html:span>
       <html:input type="text" placeholder="留空自动检测（仅在没填 API Key 时使用）" preference="extensions.zotero.clitrans.geminiPath"/></html:div>
-    <html:div class="hint">优先级：API Key ＞ Antigravity（agy）＞ Gemini CLI。API Key 以明文保存在 Zotero 配置里，只会发给 Google。</html:div>
+    <html:div class="hint">优先级：API Key ＞ Antigravity（agy）＞ Gemini CLI。API Key 加密保存在 Zotero 的密码库里（和 Zotero 同步账号的密钥在同一处），只会发给 Google。点「读取可用模型」列出这个 Key 能用的模型（需要 API Key）。</html:div>
     <html:h2>DeepSeek</html:h2>
     <html:div class="hint" style="margin-left:0">用 DeepSeek 官方 API，按用量付费、价格低，国内可直连（不需要 VPN）。在 platform.deepseek.com 申请 API Key 填在下面即可。</html:div>
     <html:div class="row"><html:span class="k">DeepSeek API Key</html:span>
-      <html:input type="password" placeholder="sk-…（在 platform.deepseek.com 申请）" preference="extensions.zotero.clitrans.deepseekApiKey"/></html:div>
+      <html:input type="password" id="clitrans-deepseek-key" placeholder="sk-…（在 platform.deepseek.com 申请）"/></html:div>
     <html:div class="row"><html:span class="k">DeepSeek 模型</html:span>
-      <menulist editable="true" preference="extensions.zotero.clitrans.deepseekModel" style="flex:1"><menupopup>
+      <menulist id="clitrans-deepseek-model" editable="true" preference="extensions.zotero.clitrans.deepseekModel" style="flex:1"><menupopup id="clitrans-deepseek-model-popup">
         <menuitem label="deepseek-flash（推荐：快、便宜，支持看图识别公式）" value="deepseek-flash"/>
         <menuitem label="deepseek-v4-pro（质量更好、更贵，不能看图）" value="deepseek-v4-pro"/>
-      </menupopup></menulist></html:div>
-    <html:div class="hint">插件会关闭 DeepSeek 的「思考模式」，翻译更快、更省钱。API Key 以明文保存在 Zotero 配置里，只会发给 DeepSeek。</html:div>
+      </menupopup></menulist>
+      <button id="clitrans-deepseek-models" label="读取可用模型"/></html:div>
+    <html:div class="hint">插件会关闭 DeepSeek 的「思考模式」，翻译更快、更省钱。API Key 加密保存在 Zotero 的密码库里，只会发给 DeepSeek。DeepSeek 更新模型后，点「读取可用模型」即可看到新名称。</html:div>
     <html:div class="row">
       <button id="clitrans-test-google" label="测试 Google"/>
       <button id="clitrans-test-codex" label="测试 GPT·Codex"/>

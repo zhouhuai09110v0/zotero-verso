@@ -16,6 +16,55 @@ function createCLITrans(env) {
   function pref(name) { return Zotero.Prefs.get(PREF + name); }
   function setPref(name, v) { return Zotero.Prefs.set(PREF + name, v); }
 
+  // ------------------------------------------------------------ API keys
+  // Kept in Zotero's login manager (stored encrypted, like Firefox's saved passwords) instead of as plain
+  // text in prefs.js. Reads come from an in-memory copy; keys saved by older versions are moved at start-up.
+  const SECRET_NAMES = ["deepseekApiKey", "geminiApiKey"];
+  const SECRET_HOST = "chrome://verso";
+  const secretCache = new Map();
+  function loginManager() { try { return (env.Services && env.Services.logins) || null; } catch (e) { return null; } }
+  function findLogin(name) {
+    const lm = loginManager();
+    if (!lm) return null;
+    try { return lm.findLogins(SECRET_HOST, null, name)[0] || null; } catch (e) { LOG("login lookup failed", e); return null; }
+  }
+  function secret(name) {
+    if (!secretCache.has(name)) { const l = findLogin(name); secretCache.set(name, l ? l.password : ""); }
+    return String(secretCache.get(name) || pref(name) || "").trim(); // the pref: not moved yet, or no login manager
+  }
+  /** Saves an API key; "logins" when it went to the login manager, "prefs" when that was not usable. */
+  async function setSecret(name, value) {
+    if (!SECRET_NAMES.includes(name)) throw new Error("unknown key " + name);
+    value = String(value || "").trim();
+    const lm = loginManager();
+    if (lm) {
+      try {
+        const old = findLogin(name);
+        if (old) lm.removeLogin(old);
+        if (value) {
+          const LoginInfo = Components.Constructor("@mozilla.org/login-manager/loginInfo;1", Components.interfaces.nsILoginInfo, "init");
+          const info = new LoginInfo(SECRET_HOST, null, name, "Verso", value, "", "");
+          if (lm.addLoginAsync) await lm.addLoginAsync(info); else lm.addLogin(info);
+        }
+        secretCache.set(name, value);
+        if (pref(name)) setPref(name, "");
+        return "logins";
+      } catch (e) { LOG("login manager not usable, keeping the key in prefs", e); }
+    }
+    secretCache.set(name, value);
+    setPref(name, value);
+    return "prefs";
+  }
+  async function migrateSecrets() {
+    const moved = [];
+    for (const name of SECRET_NAMES) {
+      const v = String(pref(name) || "").trim();
+      if (v && (await setSecret(name, v)) === "logins") moved.push(name);
+    }
+    if (moved.length) LOG("moved to the login manager:", moved.join(", "));
+    return moved;
+  }
+
   function randomToken() {
     const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
     let s = "zt-";
@@ -152,7 +201,7 @@ function createCLITrans(env) {
   }
   let geminiActive = 0;
   async function callGeminiAPI(system, user, images) {
-    const key = (pref("geminiApiKey") || "").trim();
+    const key = secret("geminiApiKey");
     const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
       encodeURIComponent(geminiModel()) + ":generateContent";
     const parts = [];
@@ -220,7 +269,7 @@ function createCLITrans(env) {
   }
   let deepseekActive = 0;
   async function callDeepSeek(system, user, images) {
-    const key = (pref("deepseekApiKey") || "").trim();
+    const key = secret("deepseekApiKey");
     if (!key) throw new Error("DeepSeek 未配置：请在 Zotero 设置 → Verso 里填写 DeepSeek API Key（在 platform.deepseek.com 申请）");
     const b64 = [];
     for (const img of images || []) b64.push(await fileBase64(img));
@@ -250,6 +299,37 @@ function createCLITrans(env) {
       }
       throw new Error(deepseekErrorText(lastErr && lastErr.status, "重试多次仍失败，请稍后再试"));
     } finally { deepseekActive--; }
+  }
+
+  /** Pure: [{id, description}] from DeepSeek's /models or Gemini's models.list response. */
+  function parseModelList(engine, d) {
+    if (typeof d === "string") d = JSON.parse(d);
+    if (engine === "deepseek")
+      return (d && Array.isArray(d.data) ? d.data : []).filter((m) => m && m.id).map((m) => ({ id: String(m.id), description: m.owned_by || "" }));
+    return (d && Array.isArray(d.models) ? d.models : [])
+      .filter((m) => m && m.name && (!m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent")))
+      .map((m) => ({ id: String(m.name).replace(/^models\//, ""), description: m.displayName || "" }))
+      .filter((m) => /gemini/i.test(m.id) && !/embedding|aqa|imagen|veo|tts|live|image-generation/i.test(m.id));
+  }
+  /** Models the API key can use (DeepSeek or the Gemini API). */
+  async function listApiModels(engine) {
+    const key = secret(engine === "deepseek" ? "deepseekApiKey" : "geminiApiKey");
+    const label = engine === "deepseek" ? "DeepSeek" : "Gemini";
+    if (!key) throw new Error("请先填写 " + label + " API Key");
+    const url = engine === "deepseek" ? deepseekBase() + "/models" : "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+    const headers = engine === "deepseek" ? { Authorization: "Bearer " + key } : { "x-goog-api-key": key };
+    let x;
+    try {
+      x = await Zotero.HTTP.request("GET", url, { headers, responseType: "json", timeout: 20000, errorDelayIntervals: [], errorDelayMax: 0 });
+    } catch (e) {
+      const st = e && e.status;
+      if (engine === "deepseek" && st) throw new Error(deepseekErrorText(st));
+      throw new Error(label + " 模型列表读取失败" + (st ? "（" + st + "）" : "") + "：" +
+        (st === 400 || st === 401 || st === 403 ? "API Key 无效或没有权限" : String((e && e.message) || e).slice(0, 160)));
+    }
+    const models = parseModelList(engine, x.response);
+    if (!models.length) throw new Error(label + " 没有返回可用的模型");
+    return models.sort((a, b) => (a.id < b.id ? -1 : 1));
   }
 
   function buildGeminiArgs(dropped) {
@@ -322,7 +402,7 @@ function createCLITrans(env) {
   }
   /** Which Gemini channel is in use: API key > Antigravity CLI > Gemini CLI. */
   function geminiChannel() {
-    if ((pref("geminiApiKey") || "").trim()) return "api";
+    if (secret("geminiApiKey")) return "api";
     if (resolveTool("agy")) return "agy";
     if (resolveTool("gemini")) return "cli";
     return null;
@@ -542,6 +622,17 @@ function createCLITrans(env) {
     return null;
   }
 
+  // every child process still running, so the plugin can end them all when it shuts down
+  // (Zotero quits, or the plugin is disabled / updated). kill() ends the whole process tree on Windows.
+  const liveProcs = new Set();
+  function killAllProcesses() {
+    let n = 0;
+    for (const p of liveProcs) { try { p.kill(); n++; } catch (e) {} }
+    liveProcs.clear();
+    for (const job of docJobs.values()) job.cancelled = true;
+    return n;
+  }
+
   async function runProcess(command, args, opts = {}) {
     const { Subprocess, setTimeout, clearTimeout } = env;
     const spec = await launchSpec(command);
@@ -564,30 +655,33 @@ function createCLITrans(env) {
       workdir: opts.workdir || undefined,
       stderr: "pipe",
     });
-    if (opts.onStart) opts.onStart(proc);
-    // the CLI may exit early (e.g. rejecting a flag) before reading stdin
-    try { if (opts.stdin != null) await proc.stdin.write(opts.stdin); } catch (e) { LOG("stdin write failed", e); }
-    try { await proc.stdin.close(); } catch (e) {}
-    let killed = false;
-    const timer = opts.timeoutMs
-      ? setTimeout(() => { killed = true; try { proc.kill(); } catch (e) {} }, opts.timeoutMs)
-      : null;
-    // raw bytes, decoded once at the end (UTF-8, else the Windows code page); live progress is UTF-8
-    const pump = async (pipe) => {
-      const chunks = [], live = new TextDecoder("utf-8");
-      for (;;) {
-        const buf = await pipe.read();
-        const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf || 0);
-        if (!u8.length) break;
-        chunks.push(u8.slice());
-        if (opts.onOutput) { const s = live.decode(u8, { stream: true }); if (s) opts.onOutput(s); }
-      }
-      return decodeOutput(concatBytes(chunks));
-    };
-    const [stdout, stderr] = await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
-    const { exitCode } = await proc.wait();
-    if (timer) clearTimeout(timer);
-    return { exitCode, stdout, stderr, killed };
+    liveProcs.add(proc);
+    try {
+      if (opts.onStart) opts.onStart(proc);
+      // the CLI may exit early (e.g. rejecting a flag) before reading stdin
+      try { if (opts.stdin != null) await proc.stdin.write(opts.stdin); } catch (e) { LOG("stdin write failed", e); }
+      try { await proc.stdin.close(); } catch (e) {}
+      let killed = false;
+      const timer = opts.timeoutMs
+        ? setTimeout(() => { killed = true; try { proc.kill(); } catch (e) {} }, opts.timeoutMs)
+        : null;
+      // raw bytes, decoded once at the end (UTF-8, else the Windows code page); live progress is UTF-8
+      const pump = async (pipe) => {
+        const chunks = [], live = new TextDecoder("utf-8");
+        for (;;) {
+          const buf = await pipe.read();
+          const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf || 0);
+          if (!u8.length) break;
+          chunks.push(u8.slice());
+          if (opts.onOutput) { const s = live.decode(u8, { stream: true }); if (s) opts.onOutput(s); }
+        }
+        return decodeOutput(concatBytes(chunks));
+      };
+      const [stdout, stderr] = await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
+      const { exitCode } = await proc.wait();
+      if (timer) clearTimeout(timer);
+      return { exitCode, stdout, stderr, killed };
+    } finally { liveProcs.delete(proc); }
   }
 
   /** Run a CLI; if it rejects an optional flag (older version), drop it and retry. */
@@ -1173,7 +1267,7 @@ function createCLITrans(env) {
   ];
   function qaEngine() {
     for (const e of [pref("qaEngine"), pref("paraEngine"), pref("defaultEngine")]) if (QA_ENGINES.includes(e)) return e;
-    return (pref("deepseekApiKey") || "").trim() ? "deepseek" : "codex";
+    return secret("deepseekApiKey") ? "deepseek" : "codex";
   }
   /** Pure */
   function qaSystemPrompt(langName) {
@@ -1495,7 +1589,7 @@ function createCLITrans(env) {
   }
   /** Translation text + engine pills + copy / save-to-note. Used by the selection popup ("dark") and the
    *  paragraph card ("teal"). */
-  function buildTranslatePanel(doc, { source, attachmentID, pageLabel, engine, auto, theme, onClose, qa, vision }) {
+  function buildTranslatePanel(doc, { source, attachmentID, pageLabel, engine, auto, theme, onClose, qa, vision, note }) {
     const T = THEMES[theme] || THEMES.dark;
     const root = doc.createElement("div");
     root.style.cssText = "font-family:system-ui,sans-serif;text-align:left;color:" + T.fg + ";";
@@ -1561,7 +1655,7 @@ function createCLITrans(env) {
         if (viaImage || splitMath(clean).some((x) => x.t !== "text")) result.appendChild(renderAnswer(doc, clean));
         else result.textContent = clean;
         anim(result, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "ease-out" });
-        status.textContent = "Verso · " + engineLabel(eng) + (viaImage ? " · 看图" : "") + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s";
+        status.textContent = "Verso · " + engineLabel(eng) + (viaImage ? " · 看图" : "") + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s" + (note ? " · " + note : "");
       } catch (e) {
         if (seq !== runSeq) { LOG(e); return; }
         loader.style.display = "none";
@@ -1747,7 +1841,114 @@ function createCLITrans(env) {
         rect[2] = Math.max(rect[2], r[2]); rect[3] = Math.max(rect[3], r[3]);
       }
     }
-    return { text, rect, start: a, end: b };
+    return { text, rect, start: a, end: b, fs: h };
+  }
+  // ---- a paragraph cut off at the bottom of a column or page continues at the top of the next one
+  const TERMINAL_END = /[.!?。！？:：;；]["'”’)\]]*\s*$/;
+  const NOT_BODY = /https?:\/\/|www\.|doi\.org|@\w+\.\w|©|Downloaded from|Electronic copy available|All rights reserved/i;
+  const pageBandCache = new WeakMap();
+  /** [bottom, top] of the text on a page, PDF units. */
+  function pageBand(chars) {
+    let band = pageBandCache.get(chars);
+    if (!band) {
+      let lo = Infinity, hi = -Infinity;
+      for (const c of chars) if (c.rect && c.c && c.c.trim()) { lo = Math.min(lo, c.rect[1]); hi = Math.max(hi, c.rect[3]); }
+      band = [lo, hi];
+      pageBandCache.set(chars, band);
+    }
+    return band;
+  }
+  /** A running head / foot: one line at the very top or bottom of the page that does not continue a sentence. */
+  function isPageMargin(chars, p, text) {
+    if (p.rect[3] - p.rect[1] > 1.8 * p.fs || /^[a-z]/.test(text)) return false;
+    const [lo, hi] = pageBand(chars);
+    return p.rect[3] >= hi - 2.5 * p.fs || p.rect[1] <= lo + 2.5 * p.fs;
+  }
+  /** The nearest body paragraph from char k walking forward (step 1) or back (-1): skips running heads,
+   *  page numbers, footnotes and captions in another size, links and e-mail lines. */
+  function bodyParagraphFrom(chars, k, step, ref) {
+    for (let tries = 0; tries < 6; tries++) {
+      while (k >= 0 && k < chars.length && !(chars[k].rect && chars[k].c && chars[k].c.trim())) k += step;
+      if (k < 0 || k >= chars.length) return null;
+      const r = chars[k].rect;
+      const p = findParagraph(chars, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
+      if (!p) return null;
+      const t = cleanSelection(p.text);
+      if (Math.abs(p.fs - ref.fs) <= 0.14 * Math.max(p.fs, ref.fs) && t.length >= 20 && !NOT_BODY.test(t) && !isPageMargin(chars, p, t)) return p;
+      k = step > 0 ? p.end + 1 : p.start - 1;
+    }
+    return null;
+  }
+  /** Is there body-size text in the same column below (dir -1) or above (dir 1) the paragraph? The page's
+   *  running head / foot band and text in other sizes (footnotes, captions, headings) do not count. */
+  function bodyTextBeside(chars, para, dir) {
+    const [lo, hi] = pageBand(chars);
+    let n = 0;
+    for (let i = 0; i < chars.length; i++) {
+      if (i >= para.start && i <= para.end) continue;
+      const c = chars[i], r = c.rect;
+      if (!r || !c.c || !c.c.trim()) continue;
+      if (r[2] <= para.rect[0] || r[0] >= para.rect[2]) continue;
+      if (Math.abs(r[3] - r[1] - para.fs) > 0.2 * para.fs) continue;
+      const cy = (r[1] + r[3]) / 2;
+      if (dir < 0 ? cy > para.rect[1] - 0.2 * para.fs || r[1] <= lo + 2.5 * para.fs
+        : cy < para.rect[3] + 0.2 * para.fs || r[3] >= hi - 2.5 * para.fs) continue;
+      if (++n >= 15) return true;
+    }
+    return false;
+  }
+  // a sentence that stops at a comma or on one of these words goes on, whatever the next line starts with
+  const UNFINISHED_END = /(?:,|\b(?:the|a|an|of|and|or|in|on|to|by|for|with|from|that|as|at|is|are|be|than|between|under|into|we|our|its|their|this|these))$/;
+  /** Pure: { before, after } — the rest of a paragraph the click found only part of, in the previous /
+   *  next column of the same page (where: "column") or on the neighbouring page (where: "page").
+   *  A paragraph goes on only from the bottom of its column (no body text below it) without closing
+   *  punctuation, into the top of the next column (higher up and to the right) or of the next page, and only
+   *  when the next part starts in lower case or the sentence visibly stops mid-way. Headings, author lines
+   *  and other short lines never continue. */
+  function paragraphContinuation(chars, para, { next, prev } = {}) {
+    const out = { before: null, after: null };
+    // running text, not a heading, caption, author line or formula
+    const prose = (t) => t.length >= 40 && !NOT_BODY.test(t) && /[a-z]{3,}\s+[a-z]{2,}\s+[a-z]{2,}/.test(t) &&
+      !/^(?:Fig(?:ure)?|Table|Tab|Scheme|Algorithm|Exhibit)\.?\s*\d/i.test(t);
+    const text = cleanSelection(para && para.text);
+    if (!text || !prose(text)) return out;
+    const overlaps = (p) => p.start <= para.end && p.end >= para.start;
+    const fits = (p) => Math.abs(p.fs - para.fs) <= 0.14 * Math.max(p.fs, para.fs);
+    const w = para.rect[2] - para.rect[0], mid = (r) => (r[0] + r[2]) / 2;
+    const joins = (tail, head) => prose(tail) && prose(head) && !TERMINAL_END.test(tail) && (/^[a-z]/.test(head) || UNFINISHED_END.test(tail));
+    if (!TERMINAL_END.test(text) && !bodyTextBeside(chars, para, -1)) {
+      let p = null, where = null, k = para.end + 1;
+      for (let tries = 0; tries < 4 && !p; tries++) {
+        const q = bodyParagraphFrom(chars, k, 1, para);
+        if (!q) break;
+        if (!overlaps(q) && q.rect[3] > para.rect[1] + para.fs && mid(q.rect) > mid(para.rect) + 0.3 * w) { p = q; where = "column"; }
+        k = q.end + 1;
+      }
+      if (!p && !bodyParagraphFrom(chars, para.end + 1, 1, para) && next && next.length) { p = bodyParagraphFrom(next, 0, 1, para); where = "page"; }
+      const head = p && fits(p) && cleanSelection(p.text);
+      if (head && joins(text, head)) out.after = { where, para: p };
+    }
+    if (!bodyTextBeside(chars, para, 1)) {
+      let p = null, where = null, k = para.start - 1;
+      for (let tries = 0; tries < 4 && !p; tries++) {
+        const q = bodyParagraphFrom(chars, k, -1, para);
+        if (!q) break;
+        if (!overlaps(q) && q.rect[1] < para.rect[3] - para.fs && mid(q.rect) < mid(para.rect) - 0.3 * w) { p = q; where = "column"; }
+        k = q.start - 1;
+      }
+      if (!p) {
+        const earlier = bodyParagraphFrom(chars, para.start - 1, -1, para);
+        if ((!earlier || earlier.rect[1] >= para.rect[3] - para.fs) && prev && prev.length) { p = bodyParagraphFrom(prev, prev.length - 1, -1, para); where = "page"; }
+      }
+      const tail = p && fits(p) && cleanSelection(p.text);
+      if (tail && joins(tail, text)) out.before = { where, para: p };
+    }
+    return out;
+  }
+  /** Joins the parts, mending a word hyphenated across the break. */
+  function joinParagraphParts(parts) {
+    return parts.map((t) => cleanSelection(t)).filter(Boolean)
+      .reduce((acc, t) => (!acc ? t : /[a-z]-$/.test(acc) && /^[a-z]/.test(t) ? acc.slice(0, -1) + t : acc + " " + t), "");
   }
   const MODIFIERS = { alt: "altKey", ctrl: "ctrlKey", meta: "metaKey", shift: "shiftKey" };
   function modifierDown(ev) {
@@ -1796,6 +1997,24 @@ function createCLITrans(env) {
     };
     if (!page || !page.chars) { toast("这一页的文字还在加载，稍后再试"); return; }
     if (!para || !cleanSelection(para.text)) { toast("这里没有识别到段落文字"); return; }
+    // the rest of a paragraph that runs over into the next column / page (or comes from the previous one)
+    let cont = { before: null, after: null };
+    try {
+      if (pref("paraAcrossColumns") !== false) {
+        // the reader only has the text of pages it has shown: fetch the neighbour the paragraph may run into
+        const s0 = cleanSelection(para.text);
+        const want = [!TERMINAL_END.test(s0) && idx + 1, /^[a-z]/.test(s0) && idx - 1]
+          .filter((i) => i !== false && i >= 0 && !(pv._pdfPages && pv._pdfPages[i]));
+        if (want.length && typeof pv._ensureBasicPageData === "function") {
+          await Promise.race([Promise.all(want.map((i) => pv._ensureBasicPageData(i).catch(() => {}))), sleep(1500)]);
+        }
+        const nb = (i) => { const pg = pv._pdfPages && pv._pdfPages[i]; return pg && pg.chars; };
+        cont = paragraphContinuation(page.chars, para, { next: nb(idx + 1), prev: nb(idx - 1) });
+      }
+    } catch (e) { LOG("continuation lookup failed", e); }
+    const source = joinParagraphParts([cont.before && cont.before.para.text, para.text, cont.after && cont.after.para.text]);
+    const contNote = [cont.before && (cont.before.where === "page" ? "含上一页" : "含上一栏"),
+      cont.after && (cont.after.where === "page" ? "含下一页" : "含下一栏")].filter(Boolean).join("、");
     const id = "clitrans-para-" + idx + "-" + para.start;
     const old = doc.getElementById(id);
     if (old && old._clitransClose) { old._clitransClose(); return; } // click again to close
@@ -1804,6 +2023,15 @@ function createCLITrans(env) {
     mark.className = "clitrans-para-mark";
     mark.style.cssText = "position:absolute;pointer-events:none;z-index:9998;border-radius:6px;" +
       "outline:2px solid " + UI.teal + ";outline-offset:4px;background:rgba(15,110,110,.07);";
+    // dashed outlines on the parts in the other column of this page
+    const extraMarks = [cont.before, cont.after].filter((c) => c && c.where === "column").map((c) => {
+      const m = doc.createElement("div");
+      m.className = "clitrans-para-mark";
+      m.style.cssText = "position:absolute;pointer-events:none;z-index:9998;border-radius:6px;" +
+        "outline:2px dashed " + UI.teal + ";outline-offset:4px;background:rgba(15,110,110,.04);";
+      m._rect = c.para.rect;
+      return m;
+    });
     const box = doc.createElement("div");
     box.id = id;
     box.className = "clitrans-para-box";
@@ -1821,6 +2049,11 @@ function createCLITrans(env) {
       const top = Math.min(p1[1], p2[1]), bottom = Math.max(p1[1], p2[1]);
       mark.style.left = ox + left + "px"; mark.style.top = oy + top + "px";
       mark.style.width = right - left + "px"; mark.style.height = bottom - top + "px";
+      for (const m of extraMarks) {
+        const q1 = tv(m._rect[0], m._rect[1]), q2 = tv(m._rect[2], m._rect[3]);
+        m.style.left = ox + Math.min(q1[0], q2[0]) + "px"; m.style.top = oy + Math.min(q1[1], q2[1]) + "px";
+        m.style.width = Math.abs(q2[0] - q1[0]) + "px"; m.style.height = Math.abs(q2[1] - q1[1]) + "px";
+      }
       const width = Math.max(right - left + 8, 340);
       box.style.width = width + "px";
       box.style.left = ox + Math.max(4, Math.min(left - 4, host.clientWidth - width - 4)) + "px";
@@ -1835,15 +2068,16 @@ function createCLITrans(env) {
       } catch (e) {}
     };
     let ro = null;
-    const close = () => { try { ro && ro.disconnect(); } catch (e) {} mark.remove(); box.remove(); };
+    const close = () => { try { ro && ro.disconnect(); } catch (e) {} mark.remove(); for (const m of extraMarks) m.remove(); box.remove(); };
     box._clitransClose = close;
     for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "wheel"]) {
       box.addEventListener(type, (e) => e.stopPropagation());
     }
     const panel = buildTranslatePanel(doc, {
-      source: para.text, attachmentID: reader.itemID, pageLabel: view.pageLabel || String(idx + 1),
-      engine: paraEngine(), auto: true, theme: "teal", onClose: close,
-      vision: { snapshot: () => snapshotPage(view, para.rect, w) },
+      source, attachmentID: reader.itemID, pageLabel: view.pageLabel || String(idx + 1),
+      engine: paraEngine(), auto: true, theme: "teal", onClose: close, note: contNote,
+      // the picture shows only the clicked part: a paragraph joined across a break is translated from text
+      vision: contNote ? null : { snapshot: () => snapshotPage(view, para.rect, w) },
       qa: {
         context: async () => {
           const it = Zotero.Items.get(reader.itemID), parent = it && it.parentItem;
@@ -1851,7 +2085,7 @@ function createCLITrans(env) {
             title: parent ? parent.getField("title") : "",
             abstract: parent ? parent.getField("abstractNote") : "",
             pageText: pref("qaPageContext") === false ? "" : pageTextOf(page && page.chars),
-            mathy: looksMathy(para.text),
+            mathy: looksMathy(source),
             snapshot: (what) => snapshotPage(view, what === "page" ? null : para.rect, w),
           };
         },
@@ -1859,9 +2093,10 @@ function createCLITrans(env) {
     });
     box.append(panel.root);
     place();
-    layer.append(mark, box);
-    try { ro = new w.ResizeObserver(() => { try { place(); reveal(); } catch (e) {} }); ro.observe(host); } catch (e) { LOG(e); }
-    anim(mark, [{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+    layer.append(mark, ...extraMarks, box);
+    // the page also moves without changing size when the viewer is resized (side pane opened / closed)
+    try { ro = new w.ResizeObserver(() => { try { place(); reveal(); } catch (e) {} }); ro.observe(host); ro.observe(layer); } catch (e) { LOG(e); }
+    for (const m of [mark, ...extraMarks]) anim(m, [{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
     anim(box, [{ opacity: 0, transform: "translateY(-8px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "ease-out" });
     try { ro.observe(box); } catch (e) {}
     reveal();
@@ -2154,7 +2389,7 @@ function createCLITrans(env) {
         return ok({
           protocolVersion: (msg.params && msg.params.protocolVersion) || "2025-06-18",
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "zotero-clitrans", version: env.version || "0.1.0" },
+          serverInfo: { name: "verso", version: env.version || "0.1.0" },
           instructions: "Read-only access to the user's Zotero library: search, metadata, full text, notes and annotations; plus translation.",
         });
       case "ping": return ok({});
@@ -2984,7 +3219,7 @@ function createCLITrans(env) {
     lines.push(ch === "api" ? "✓ Gemini：API Key" : ch === "agy" ? "✓ Gemini：Antigravity（" + resolveTool("agy") + "）"
       : ch === "cli" ? "✓ Gemini：Gemini CLI（不支持看图）"
         : "✗ Gemini 未配置 — 安装并登录 Antigravity，或在下方填写 Gemini API Key");
-    lines.push((pref("deepseekApiKey") || "").trim() ? "✓ DeepSeek：API Key（" + deepseekModel() + "）"
+    lines.push(secret("deepseekApiKey") ? "✓ DeepSeek：API Key（" + deepseekModel() + "）"
       : "✗ DeepSeek 未配置 — 在 platform.deepseek.com 申请 API Key 后填在下方（国内可直连）");
     return lines.join("\n");
   }
@@ -3005,7 +3240,7 @@ function createCLITrans(env) {
       gemini: geminiChannel() === "api" ? "API Key（" + geminiModel() + "）"
         : geminiChannel() === "agy" ? "Antigravity CLI " + resolveTool("agy") + "（" + agyModel() + "）"
           : resolveTool("gemini"),
-      deepseek: (pref("deepseekApiKey") || "").trim() ? "API Key（" + deepseekModel() + "）" : "",
+      deepseek: secret("deepseekApiKey") ? "API Key（" + deepseekModel() + "）" : "",
       bridge: bridgeBaseURL(), mcp,
       claudeMcpCmd: "claude mcp add --scope user --transport http zotero-library " + mcp + hdr,
       codexMcpCmd: "codex mcp add zotero-library --url " + mcp,
@@ -3015,9 +3250,10 @@ function createCLITrans(env) {
   return {
     // runtime
     ensureTokens, registerEndpoints, unregisterEndpoints, buildPopup, buildToolbar, attachAllReaders,
-    detachAllReaders, translate, translateDocument, relayoutDocument, runningDocJobs, cancelDocJobs, saveToNote, selfTest, describeSetup,
+    detachAllReaders, translate, translateDocument, relayoutDocument, runningDocJobs, cancelDocJobs, killAllProcesses, saveToNote, selfTest, describeSetup,
     setupEnvironment, checkEnvironment, findPython, IS_WIN,
     checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, version: env.version,
+    getSecret: secret, setSecret, migrateSecrets, listApiModels,
     resolveTool, ENGINES, LAYOUTS, engineLabel, docLayout, listCodexModels,
     // exported for tests
     _t: {
@@ -3026,8 +3262,8 @@ function createCLITrans(env) {
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
-      findParagraph, isTranslationTitle, engineFromTitle, docStats, docLayout,
+      parseModelList, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),
     },

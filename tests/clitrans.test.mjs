@@ -2,7 +2,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { load, plain, read } from "./helpers/load.mjs";
+import { load, plain, read, fakeLogins } from "./helpers/load.mjs";
 
 const { t } = load();
 
@@ -316,4 +316,154 @@ describe("paragraph detection", () => {
     assert.equal(t.findParagraph(twoParagraphs(12), 300, 100), null);
     assert.equal(t.findParagraph([], 1, 1), null);
   });
+});
+
+describe("API keys", () => {
+  test("keys from older versions move from prefs.js to the login manager", async () => {
+    const fl = fakeLogins();
+    const { t: x, store } = load({ prefs: { deepseekApiKey: " sk-old ", geminiApiKey: "" }, ...fl });
+    assert.deepEqual(plain(await x.migrateSecrets()), ["deepseekApiKey"]);
+    assert.equal(store["clitrans.deepseekApiKey"], "");
+    assert.deepEqual(fl.logins.map((l) => [l.origin, l.realm, l.password]), [["chrome://verso", "deepseekApiKey", "sk-old"]]);
+    assert.equal(x.secret("deepseekApiKey"), "sk-old");
+    assert.deepEqual(plain(await x.migrateSecrets()), []); // nothing left to move
+  });
+  test("saving replaces the stored key; an empty key removes it", async () => {
+    const fl = fakeLogins();
+    const { t: x } = load(fl);
+    assert.equal(await x.setSecret("geminiApiKey", "k1"), "logins");
+    assert.equal(await x.setSecret("geminiApiKey", "k2"), "logins");
+    assert.deepEqual(fl.logins.map((l) => l.password), ["k2"]);
+    await x.setSecret("geminiApiKey", "");
+    assert.equal(fl.logins.length, 0);
+    assert.equal(x.secret("geminiApiKey"), "");
+    await assert.rejects(x.setSecret("mcpToken", "x"), /unknown key/);
+  });
+  test("a fresh start reads the key back from the login manager", async () => {
+    const fl = fakeLogins();
+    await load(fl).t.setSecret("deepseekApiKey", "sk-1");
+    assert.equal(load(fl).t.secret("deepseekApiKey"), "sk-1");
+  });
+  test("an unusable login manager keeps the key in prefs", async () => {
+    const fl = fakeLogins({ broken: true });
+    const { t: x, store } = load({ prefs: { deepseekApiKey: "sk-old" }, ...fl });
+    assert.deepEqual(plain(await x.migrateSecrets()), []);
+    assert.equal(store["clitrans.deepseekApiKey"], "sk-old");
+    assert.equal(x.secret("deepseekApiKey"), "sk-old");
+  });
+  test("without a login manager (tests, very old Zotero) prefs are used", () => {
+    assert.equal(load({ prefs: { geminiApiKey: "g" } }).t.secret("geminiApiKey"), "g");
+  });
+});
+
+describe("model lists", () => {
+  test("DeepSeek /models", () => {
+    assert.deepEqual(plain(t.parseModelList("deepseek", { object: "list", data: [{ id: "deepseek-flash", owned_by: "deepseek" }, { id: "" }] })),
+      [{ id: "deepseek-flash", description: "deepseek" }]);
+  });
+  test("Gemini models.list keeps text-generation Gemini models", () => {
+    const d = { models: [
+      { name: "models/gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite", supportedGenerationMethods: ["generateContent", "countTokens"] },
+      { name: "models/gemini-embedding-001", supportedGenerationMethods: ["embedContent"] },
+      { name: "models/imagen-4", supportedGenerationMethods: ["predict"] },
+      { name: "models/gemini-3.8-flash-tts", supportedGenerationMethods: ["generateContent"] },
+    ] };
+    assert.deepEqual(plain(t.parseModelList("gemini", d)), [{ id: "gemini-3.5-flash-lite", description: "Gemini 3.5 Flash-Lite" }]);
+    assert.deepEqual(plain(t.parseModelList("gemini", "{}")), []);
+  });
+});
+
+describe("shutdown", () => {
+  test("ends child processes that are still running", async () => {
+    let killed = 0, release;
+    const exited = new Promise((r) => { release = r; });
+    const pipe = () => ({ read: async () => { await exited; return new Uint8Array(0); } });
+    const Subprocess = { call: async () => ({
+      stdin: { write: async () => {}, close: async () => {} }, stdout: pipe(), stderr: pipe(),
+      kill: () => { killed++; release(); }, wait: async () => { await exited; return { exitCode: -9 }; },
+    }) };
+    const { mod } = load({ Subprocess, globals: { IOUtils: { exists: async () => true } } });
+    const running = mod._t.runWithFlagFallback("/bin/sleep", () => ["100"], [], {});
+    for (let i = 0; i < 20 && !killed; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      if (mod.killAllProcesses()) break;
+    }
+    assert.equal(killed, 1);
+    assert.equal((await running).exitCode, -9);
+    assert.equal(mod.killAllProcesses(), 0); // nothing left
+  });
+});
+
+describe("paragraphs across columns and pages", () => {
+  const fill = (s, n = 40) => (s + " ").repeat(20).slice(0, n - 8).trim().padEnd(n - 8, "x");
+  // two columns: x 72–300 and 320–540, rows 12 pt apart, text 10 pt high; char order is column by column
+  function twoColumns({ col1End = "and the", col2Start = "retailer orders more", col2Para1End = "done.", alphaEnd = "alpha end." } = {}) {
+    const rows = [];
+    const col = (x0, x1, lines) => { let y = 700; for (const [text, short, indent] of lines) { rows.push([x0 + (indent ? 18 : 0), short ? x0 + 120 : x1, y, 10, text]); y -= 12; } };
+    col(72, 300, [
+      [fill("alpha one"), 0, 1], [fill("alpha two")], [fill("alpha three")], [alphaEnd, 1],
+      [fill("beta one"), 0, 1], [fill("beta two")], [fill("beta three")], [fill("beta four") + " " + col1End],
+    ]);
+    col(320, 540, [
+      [col2Start + " " + fill("gamma one", 30)], [fill("gamma two")], [col2Para1End, 1],
+      [fill("delta one"), 0, 1], [fill("delta two")], ["delta end.", 1],
+    ]);
+    return page(rows);
+  }
+  const at = (chars, word) => { const i = chars.findIndex((c, k) => chars.slice(k, k + word.length).map((x) => x.c).join("") === word); const r = chars[i].rect; return [r[0] + 1, r[1] + 5]; };
+  const clickPara = (chars, word) => t.findParagraph(chars, ...at(chars, word));
+
+  test("bottom of column 1 continues at the top of column 2", () => {
+    const chars = twoColumns();
+    const p = clickPara(chars, "beta two");
+    const c = t.paragraphContinuation(chars, p, {});
+    assert.equal(c.after.where, "column");
+    assert.ok(cleanText(c.after.para.text).startsWith("retailer orders more"));
+    assert.equal(c.before, null);
+  });
+  test("top of column 2 is joined to the end of column 1", () => {
+    const chars = twoColumns();
+    const c = t.paragraphContinuation(chars, clickPara(chars, "gamma two"), {});
+    assert.equal(c.before.where, "column");
+    assert.ok(cleanText(c.before.para.text).startsWith("beta one"));
+    assert.equal(c.after, null); // ends with "done."
+  });
+  test("no join when the paragraph ends with a full stop or the next one starts a sentence", () => {
+    let chars = twoColumns({ col1End: "and the end." });
+    assert.equal(t.paragraphContinuation(chars, clickPara(chars, "beta two"), {}).after, null);
+    chars = twoColumns({ col1End: "and more", col2Start: "The retailer orders" });
+    assert.equal(t.paragraphContinuation(chars, clickPara(chars, "beta two"), {}).after, null);
+    // a sentence stopping on "the" or a comma goes on even into a capital ("Desai et al. 2010, ⟶ Arya and …")
+    chars = twoColumns({ col1End: "studies by", col2Start: "Arya and Mittendorf" });
+    assert.equal(t.paragraphContinuation(chars, clickPara(chars, "beta two"), {}).after.where, "column");
+  });
+  test("a paragraph ending in the middle of a column is left alone", () => {
+    const chars = twoColumns({ alphaEnd: "alpha end" }); // no full stop, and the next paragraph starts in lower case
+    const c = t.paragraphContinuation(chars, clickPara(chars, "alpha two"), {});
+    assert.deepEqual(plain(c), { before: null, after: null });
+  });
+  test("continues on the next page, past its running head", () => {
+    const p1 = page([[72, 540, 700, 10, line("one")], [72, 540, 688, 10, line("two")], [72, 540, 676, 10, line("three") + " we find that"]]);
+    const p2 = page([[72, 400, 760, 7, "Management Science 70(3), pp. 1-20, 2024"], [72, 540, 700, 10, "inventory rises when " + line("four")],
+      [72, 540, 688, 10, line("five")], [72, 200, 676, 10, "the end."]]);
+    const para = t.findParagraph(p1, 300, 690);
+    const c = t.paragraphContinuation(p1, para, { next: p2 });
+    assert.equal(c.after.where, "page");
+    assert.ok(cleanText(c.after.para.text).startsWith("inventory rises"));
+    const back = t.paragraphContinuation(p2, t.findParagraph(p2, 300, 692), { prev: p1 });
+    assert.equal(back.before.where, "page");
+  });
+  test("captions, headings and author lines never continue", () => {
+    for (const end of ["Figure 3. Inventory levels in the", "2.1. Market Demand and the"]) {
+      const chars = twoColumns({ col1End: "x" });
+      const p = { ...plain(clickPara(chars, "beta two")) };
+      p.text = end;
+      assert.equal(t.paragraphContinuation(chars, p, {}).after, null, end);
+    }
+  });
+  test("joining mends hyphenated words", () => {
+    assert.equal(t.joinParagraphParts([null, "supply chain fi-", "nance works"]), "supply chain finance works");
+    assert.equal(t.joinParagraphParts(["a b", "c", undefined]), "a b c");
+  });
+  const cleanText = (s) => t.cleanSelection(s);
 });

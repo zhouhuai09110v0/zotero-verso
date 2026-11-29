@@ -201,6 +201,16 @@
               "strict_min_version": "6.999"
             }
           }
+        },
+        {
+          "version": "0.9.6",
+          "update_link": "https://raw.githubusercontent.com/zhouhuai09110v0/zotero-verso/main/verso-0.9.6.xpi",
+          "update_hash": "sha256:0eab23c46e562e847ceed0441d734443e2714674c37384cfdeacbfb2b6c8f724",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "6.999"
+            }
+          }
         }
       ]
     }

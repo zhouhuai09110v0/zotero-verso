@@ -70,25 +70,42 @@
     document.getElementById("clitrans-test-claude").addEventListener("command", test("claude"));
     document.getElementById("clitrans-test-gemini").addEventListener("command", test("gemini"));
     document.getElementById("clitrans-test-deepseek").addEventListener("command", test("deepseek"));
-    document.getElementById("clitrans-codex-models").addEventListener("command", async () => {
-      out.textContent = "读取 Codex 模型列表…";
+    // ---- API keys live in the login manager, not in prefs: bound by hand
+    for (const [id, name] of [["clitrans-gemini-key", "geminiApiKey"], ["clitrans-deepseek-key", "deepseekApiKey"]]) {
+      const input = document.getElementById(id);
+      if (!input) continue;
+      input.value = api.getSecret(name);
+      let timer = null;
+      const save = () => { clearTimeout(timer); timer = null; api.setSecret(name, input.value).catch((e) => { out.textContent = "⚠️ API Key 保存失败：" + ((e && e.message) || e); }); };
+      input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(save, 500); });
+      input.addEventListener("change", save);
+      window.addEventListener("unload", () => { if (timer) save(); });
+    }
+
+    // ---- model lists from the engine itself
+    const fillModels = (engine, title, load) => async () => {
+      out.textContent = "读取 " + title + " 模型列表…";
       try {
-        const models = await api.listCodexModels();
-        const ml = document.getElementById("clitrans-codex-model");
-        const popup = document.getElementById("clitrans-codex-model-popup");
+        const models = await load();
+        const ml = document.getElementById("clitrans-" + engine + "-model");
+        const popup = document.getElementById("clitrans-" + engine + "-model-popup");
         const keep = ml.value;
         popup.replaceChildren();
         for (const m of models) {
           const it = document.createXULElement("menuitem");
           it.setAttribute("label", m.id);
           it.setAttribute("value", m.id);
-          it.setAttribute("description", m.description);
+          if (m.description) it.setAttribute("description", m.description);
           popup.append(it);
         }
         ml.value = keep;
-        out.textContent = "你的 Codex 可用模型：\n" + models.map((m) => "• " + m.id + " — " + m.description).join("\n");
+        out.textContent = "你的 " + title + " 可用模型（点模型框右侧箭头选择）：\n" +
+          models.map((m) => "• " + m.id + (m.description ? " — " + m.description : "")).join("\n");
       } catch (e) { out.textContent = "⚠️ " + ((e && e.message) || e); }
-    });
+    };
+    document.getElementById("clitrans-codex-models").addEventListener("command", fillModels("codex", "Codex", () => api.listCodexModels()));
+    document.getElementById("clitrans-gemini-models").addEventListener("command", fillModels("gemini", "Gemini API", () => api.listApiModels("gemini")));
+    document.getElementById("clitrans-deepseek-models").addEventListener("command", fillModels("deepseek", "DeepSeek", () => api.listApiModels("deepseek")));
     const envOut = document.getElementById("clitrans-env-out");
     let busy = false;
     document.getElementById("clitrans-env-check").addEventListener("command", async () => {

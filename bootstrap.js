@@ -16,6 +16,7 @@ async function startup({ id, version, rootURI }) {
   Zotero.CLITrans = CLITrans;
 
   CLITrans.ensureTokens();
+  CLITrans.migrateSecrets().catch((e) => Zotero.logError(e));
   try { CLITrans.registerEndpoints(); } catch (e) { log("endpoint register failed: " + e); }
 
   popupHandler = (event) => {
@@ -151,6 +152,7 @@ function shutdown() {
   try { Zotero.Reader.unregisterEventListener("renderToolbar", toolbarHandler); } catch (e) {}
   try { CLITrans && CLITrans.detachAllReaders(); } catch (e) {}
   try { CLITrans && CLITrans.stopUpdateTimer(); } catch (e) {}
+  try { CLITrans && CLITrans.killAllProcesses(); } catch (e) {}
   try { CLITrans && CLITrans.unregisterEndpoints(); } catch (e) {}
   try { if (prefPaneID) Zotero.PreferencePanes.unregister(prefPaneID); } catch (e) {}
   for (const win of Zotero.getMainWindows()) removeFromWindow(win);

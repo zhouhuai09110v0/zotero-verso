@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.5-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.6-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.5.xpi`](verso-0.9.5.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.6.xpi`](verso-0.9.6.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -104,6 +104,8 @@
 3. 再点一次同一段，或点卡片右下角的 **✕**，即可收起。
 
 卡片同样支持换引擎、复制、存入笔记。
+
+**跨栏、跨页的段落**：双栏论文里一段话常常从左栏底部接到右栏顶部，或者从一页末尾接到下一页开头。点击其中任何一部分，插件都会自动接上另一部分一起翻译：同一页上的续文用虚线框标出，卡片底部会注明「含下一栏」「含上一页」等。可在设置里关闭。
 
 **含公式的段落**：PDF 提取出来的文字常常丢掉分式和上下标（例如把 $L<\frac{c_1}{2a}$ 变成「L < c1」）。用 GPT / Claude / Gemini / deepseek-flash 时，插件会把这一段在 PDF 里的样子截图交给模型翻译，译文里的公式按排版显示；普通段落仍按文字翻译，速度不受影响。可在设置里关闭；Google 引擎始终按文字翻译。可以同时展开多个段落。缩放页面时卡片会跟着段落移动。
 
@@ -189,7 +191,7 @@ DeepSeek 用官方 API：在 [platform.deepseek.com](https://platform.deepseek.c
 
 装好后，打开 **Zotero 设置 → Verso**，点 **「检测环境」**：找到的工具显示 ✓，没找到的会直接给出安装命令。每个引擎都有「测试」按钮。
 
-- GPT 的模型可以点「读取我的模型」，从你账号可用的模型里选。
+- GPT 的模型可以点「读取我的模型」，从你账号可用的模型里选；填了 API Key 的 Gemini 和 DeepSeek 也可以点「读取可用模型」，模型更新后不用等插件升级。
 - 找不到命令行工具时，可以手动填写完整路径。例如 Windows 下 npm 安装的 Codex 一般在 `C:\Users\你的用户名\AppData\Roaming\npm\codex.cmd`。
 - 命令行引擎每次调用需要几秒启动时间，所以划词翻译想要即时响应的话，建议默认引擎用 Google 或填了 API Key 的 Gemini。
 
@@ -318,6 +320,7 @@ uv tool install --python 3.12 pdf2zh_next
 - 插件本身不收集、不上传任何数据。
 - 翻译缓存只保存在本机。
 - MCP 接口只监听本机，并可设置访问令牌。
+- DeepSeek / Gemini 的 API Key 加密保存在 Zotero 的密码库里（和 Zotero 同步账号的密钥在同一处），不会以明文写进配置文件；只会发给对应的服务商。
 
 ---
 
@@ -343,17 +346,25 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 
 发布新版本：
 
-1. 改好代码后，在下面「更新日志」最上方写好新版本的条目（`**0.9.6**` 加若干行 `- …`）；
-2. 先演练一遍（会把所有文件还原）：`node scripts/release.mjs 0.9.6 --dry-run`；
-3. 正式发布：`node scripts/release.mjs 0.9.6 --push`。
+1. 改好代码后，在下面「更新日志」最上方写好新版本的条目（`**x.y.z**` 加若干行 `- …`）；
+2. 先演练一遍（会把所有文件还原）：`node scripts/release.mjs x.y.z --dry-run`；
+3. 正式发布：`node scripts/release.mjs x.y.z --push`。
 
-脚本会依次：运行测试 → 更新 `manifest.json`、README 徽章和下载链接 → 打包 `verso-0.9.6.xpi`（可复现：同样的源码打出的文件哈希相同）→ 写入 `update.json` → 再跑一遍测试 → 提交并打 `v0.9.6` 标签 → 推送 → 刷新 jsDelivr 缓存，并等到 GitHub 和 jsDelivr 两个更新源都能看到新版本、下载的 .xpi 哈希一致为止。任何一步失败都会停下，已改动的文件会被还原。
+脚本会依次：运行测试 → 更新 `manifest.json`、README 徽章和下载链接 → 打包 `verso-x.y.z.xpi`（可复现：同样的源码打出的文件哈希相同）→ 写入 `update.json` → 再跑一遍测试 → 提交并打 `vx.y.z` 标签 → 推送 → 刷新 jsDelivr 缓存，并等到 GitHub 和 jsDelivr 两个更新源都能看到新版本、下载的 .xpi 哈希一致为止。任何一步失败都会停下，已改动的文件会被还原。
 
 每次推送和 Pull Request 都会在 GitHub Actions 上于 Windows、macOS、Linux 各跑一遍测试。
 
 ---
 
 ## 更新日志
+
+**0.9.6**
+- 段落翻译能接上跨栏、跨页的段落：点击左栏底部或右栏顶部的半段话，会连同另一栏 / 另一页的续文一起翻译，续文用虚线框标出；
+- DeepSeek 和 Gemini（API Key）新增「读取可用模型」按钮，直接列出服务商当前提供的模型；
+- API Key 改为加密保存在 Zotero 的密码库里，不再以明文写进 prefs.js，旧版本保存的 Key 会在启动时自动迁移；
+- 关闭 Zotero、停用或更新插件时，会结束仍在运行的整篇翻译和命令行引擎进程，不再留下后台进程；
+- 修复：打开或收起右侧栏后，段落的圈选框和译文卡片停在原位置、和段落错开；
+- MCP 服务名改为 verso；新增发布脚本和自动化测试（每次提交在 Windows、macOS、Linux 上运行）。
 
 **0.9.5**
 - 整篇翻译可以取消：点击进度窗口，或右键条目 →「Verso：取消整篇翻译」；已翻译的段落保留在缓存里；
