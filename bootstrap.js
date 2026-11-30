@@ -49,6 +49,7 @@ async function startup({ id, version, rootURI }) {
   for (const win of Zotero.getMainWindows()) addToWindow(win);
   try { CLITrans.startAnnotationTranslation(); } catch (e) { log("annotation observer failed: " + e); }
   CLITrans.registerTitleColumn().catch((e) => log("title column failed: " + e));
+  CLITrans.registerItemPane();
   try {
     CLITrans.startUpdateTimer(() => {
       const win = Zotero.getMainWindow();
@@ -73,6 +74,7 @@ async function forSelected(window, fn) {
 
 function addToWindow(window) {
   const doc = window.document;
+  try { window.MozXULElement.insertFTLIfNeeded("verso.ftl"); } catch (e) { log("ftl: " + e); }
   const menu = doc.getElementById("zotero-itemmenu");
   if (!menu || doc.getElementById("clitrans-doc-translate")) return;
   const sep = doc.createXULElement("menuseparator");
@@ -179,6 +181,7 @@ function addToWindow(window) {
 }
 
 function removeFromWindow(window) {
+  try { const l = window.document.querySelector('[href="verso.ftl"]'); if (l) l.remove(); } catch (e) {}
   for (const id of MENU_IDS) {
     const el = window.document.getElementById(id);
     if (el) el.remove();
@@ -196,6 +199,7 @@ function shutdown() {
   try { CLITrans && CLITrans.killAllProcesses(); } catch (e) {}
   try { CLITrans && CLITrans.stopAnnotationTranslation(); } catch (e) {}
   try { CLITrans && CLITrans.unregisterTitleColumn(); } catch (e) {}
+  try { CLITrans && CLITrans.unregisterItemPane(); } catch (e) {}
   try { CLITrans && CLITrans.unregisterEndpoints(); } catch (e) {}
   try { if (prefPaneID) Zotero.PreferencePanes.unregister(prefPaneID); } catch (e) {}
   for (const win of Zotero.getMainWindows()) removeFromWindow(win);

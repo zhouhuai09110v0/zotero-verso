@@ -389,4 +389,18 @@ var VERSO_EN = {
   "需要 Antigravity 或 Gemini API Key": "needs Antigravity or a Gemini API key",
   "需要在「引擎」页填写 DeepSeek API Key": "needs a DeepSeek API key on the Engines tab",
   "需要在「引擎」页配置自定义模型": "needs a custom model set up on the Engines tab",
+  // ---- compare, drag
+  "对比": "Compare",
+  "打开后，再点其他引擎会把它的译文加在下面，方便比较": "When on, clicking another engine adds its translation below for comparison",
+  "拖动卡片（双击复位）": "Drag the card (double-click to put it back)",
+  // ---- item pane
+  "还没有（点下方「翻译标题和摘要」）": "none yet (click “Translate titles & abstracts” below)",
+  "整篇翻译进行中（{0}）": "Document translation running ({0})",
+  "取消": "Cancel",
+  "双语 PDF": "Bilingual PDFs",
+  "Verso 笔记": "Verso notes",
+  "一键速读": "Quick summary",
+  "翻译标题和摘要": "Translate title & abstract",
+  "提取术语": "Extract terms",
+  "翻译全部高亮": "Translate highlights",
 };

@@ -291,7 +291,7 @@
     pw.changeHeadline(tr("整篇翻译 · {0} · {1}", engineLabel(engine), tr(LAYOUTS[layout].title)));
     const line = new pw.ItemProgress(null, shortTitle);
     line.setText(tr("启动 pdf2zh_next…（首次加载模型约 10–30 秒）"));
-    const job = { id: ++jobSeq, title: shortTitle, engine, line, pw, proc: null, cancelled: false, done: false };
+    const job = { id: ++jobSeq, title: shortTitle, engine, line, pw, proc: null, cancelled: false, done: false, itemID: att.id, parentID: att.parentItemID || null };
     job.marker = tr("点击此窗口可取消（任务 {0}）", job.id);
     pw.addDescription(job.marker + tr("；也可以右键条目 →「Verso：取消整篇翻译」"));
     pw.show();

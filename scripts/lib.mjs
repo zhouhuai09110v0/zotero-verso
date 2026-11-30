@@ -25,6 +25,7 @@ export function xpiFiles(root = ROOT) {
     }
   };
   walk("content");
+  walk("locale"); // Fluent files, registered by Zotero itself
   return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

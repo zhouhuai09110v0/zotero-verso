@@ -299,6 +299,7 @@
       "background:" + (dark ? THEMES.tealDark.card : UI.tealSoft) + ";border-left:5px solid " + (dark ? THEMES.tealDark.accent : UI.teal) + ";" +
       "box-shadow:0 8px 24px rgba(0,0,0,.20);";
     // positions follow the page: zooming resizes the page div, which re-runs place()
+    const drag = { dx: 0, dy: 0 }; // where the user dragged the card, relative to its place under the paragraph
     const place = () => {
       const [a2, b2, c2, d2, e2, f2] = Array.from(view.viewport.transform, Number);
       const tv = (x, y) => [a2 * x + c2 * y + e2, b2 * x + d2 * y + f2];
@@ -315,8 +316,8 @@
       }
       const width = Math.max(right - left + 8, 340);
       box.style.width = width + "px";
-      box.style.left = ox + Math.max(4, Math.min(left - 4, host.clientWidth - width - 4)) + "px";
-      box.style.top = oy + bottom + 12 + "px";
+      box.style.left = ox + Math.max(4, Math.min(left - 4, host.clientWidth - width - 4)) + drag.dx + "px";
+      box.style.top = oy + bottom + 12 + drag.dy + "px";
     };
     // keep the card on screen with the smallest scroll, also when it grows once the translation arrives
     const reveal = () => {
@@ -351,6 +352,33 @@
       },
     });
     box.append(panel.root);
+    // a grip to drag the card aside; double-click it to put the card back under the paragraph
+    const grip = doc.createElement("div");
+    grip.textContent = "⠿";
+    grip.title = tr("拖动卡片（双击复位）");
+    grip.style.cssText = "position:absolute;top:3px;right:7px;cursor:grab;font-size:14px;line-height:1;opacity:.5;user-select:none;padding:2px 3px;";
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const sx = e.clientX - drag.dx, sy = e.clientY - drag.dy;
+      try { grip.setPointerCapture(e.pointerId); } catch (err) {}
+      grip.style.cursor = "grabbing";
+      const move = (m) => { drag.dx = m.clientX - sx; drag.dy = m.clientY - sy; place(); };
+      const up = () => {
+        try { grip.releasePointerCapture(e.pointerId); } catch (err) {}
+        grip.style.cursor = "grab";
+        // the reader's own listeners may have started a text selection under the card while dragging
+        try { w.getSelection().removeAllRanges(); } catch (err) {}
+        try { pv._setSelectionRanges(); if (pv._render) pv._render(); } catch (err) {}
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+    });
+    grip.addEventListener("dblclick", (e) => { e.stopPropagation(); drag.dx = 0; drag.dy = 0; place(); });
+    box.appendChild(grip);
     place();
     layer.append(mark, ...extraMarks, box);
     // the page also moves without changing size when the viewer is resized (side pane opened / closed)

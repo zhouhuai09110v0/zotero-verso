@@ -2306,10 +2306,48 @@ function createCLITrans(env) {
       }
     };
 
+    // ---- compare: with 对比 on, another engine's translation is added below instead of replacing
+    let compare = false;
+    const compared = new Set();
+    const compareBox = doc.createElement("div");
+    const runCompare = async (eng) => {
+      if (eng === current.engine || compared.has(eng)) return;
+      compared.add(eng);
+      const b = engineBtns[eng];
+      if (b) { b.style.borderStyle = "dashed"; b.style.borderColor = T.onBg; }
+      const block = doc.createElement("div");
+      block.style.cssText = "margin-top:8px;padding-top:7px;border-top:1px dashed " + T.line + ";";
+      const head = doc.createElement("div");
+      head.style.cssText = "font-size:11.5px;color:" + T.sub + ";margin-bottom:3px;";
+      head.textContent = tr("{0} 翻译中…", engineLabel(eng));
+      const body = doc.createElement("div");
+      body.style.cssText = "font-size:" + cardFontSize() + "px;line-height:1.7;white-space:pre-wrap;word-break:break-word;user-select:text;-moz-user-select:text;";
+      block.append(head, body);
+      compareBox.appendChild(block);
+      const t0 = Date.now();
+      try {
+        const text = String(await translate(source, eng, { onPartial: (s) => { body.textContent = s.replace(/\*\*/g, ""); } })).trim();
+        if (splitMath(text).some((x) => x.t !== "text")) { body.textContent = ""; body.appendChild(renderAnswer(doc, text)); } else body.textContent = text;
+        head.textContent = engineLabel(eng) + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s";
+      } catch (e) {
+        head.textContent = engineLabel(eng);
+        body.textContent = "⚠️ " + ((e && e.message) || e);
+      }
+    };
     for (const k of Object.keys(ENGINES).filter((e) => e !== "openai" || openaiConfigured())) {
-      engineBtns[k] = mkPill(doc, ENGINES[k].label, () => run(k));
+      engineBtns[k] = mkPill(doc, ENGINES[k].label, () => (compare && current.text ? runCompare(k) : run(k)));
       foot.appendChild(engineBtns[k]);
     }
+    const cmp = mkPill(doc, tr("对比"), () => {
+      compare = !compare;
+      cmp.style.background = compare ? T.onBg : "transparent";
+      cmp.style.color = compare ? T.onFg : T.sub;
+      if (!compare) { compareBox.replaceChildren(); compared.clear(); for (const b of Object.values(engineBtns)) b.style.borderStyle = "solid"; paint(current.engine); }
+    });
+    cmp.title = tr("打开后，再点其他引擎会把它的译文加在下面，方便比较");
+    cmp.style.borderColor = T.line;
+    cmp.style.color = T.sub;
+    foot.appendChild(cmp);
     paint(null);
     acts.appendChild(status);
     const copy = mkPill(doc, tr("复制"), (b) => {
@@ -2360,7 +2398,7 @@ function createCLITrans(env) {
       acts.appendChild(x);
     }
 
-    root.append(result, loader, foot);
+    root.append(result, loader, compareBox, foot);
     if (auto) run(ENGINES[engine] ? engine : defaultEngine());
     return { root, run };
   }
@@ -2682,6 +2720,7 @@ function createCLITrans(env) {
       "background:" + (dark ? THEMES.tealDark.card : UI.tealSoft) + ";border-left:5px solid " + (dark ? THEMES.tealDark.accent : UI.teal) + ";" +
       "box-shadow:0 8px 24px rgba(0,0,0,.20);";
     // positions follow the page: zooming resizes the page div, which re-runs place()
+    const drag = { dx: 0, dy: 0 }; // where the user dragged the card, relative to its place under the paragraph
     const place = () => {
       const [a2, b2, c2, d2, e2, f2] = Array.from(view.viewport.transform, Number);
       const tv = (x, y) => [a2 * x + c2 * y + e2, b2 * x + d2 * y + f2];
@@ -2698,8 +2737,8 @@ function createCLITrans(env) {
       }
       const width = Math.max(right - left + 8, 340);
       box.style.width = width + "px";
-      box.style.left = ox + Math.max(4, Math.min(left - 4, host.clientWidth - width - 4)) + "px";
-      box.style.top = oy + bottom + 12 + "px";
+      box.style.left = ox + Math.max(4, Math.min(left - 4, host.clientWidth - width - 4)) + drag.dx + "px";
+      box.style.top = oy + bottom + 12 + drag.dy + "px";
     };
     // keep the card on screen with the smallest scroll, also when it grows once the translation arrives
     const reveal = () => {
@@ -2734,6 +2773,33 @@ function createCLITrans(env) {
       },
     });
     box.append(panel.root);
+    // a grip to drag the card aside; double-click it to put the card back under the paragraph
+    const grip = doc.createElement("div");
+    grip.textContent = "⠿";
+    grip.title = tr("拖动卡片（双击复位）");
+    grip.style.cssText = "position:absolute;top:3px;right:7px;cursor:grab;font-size:14px;line-height:1;opacity:.5;user-select:none;padding:2px 3px;";
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const sx = e.clientX - drag.dx, sy = e.clientY - drag.dy;
+      try { grip.setPointerCapture(e.pointerId); } catch (err) {}
+      grip.style.cursor = "grabbing";
+      const move = (m) => { drag.dx = m.clientX - sx; drag.dy = m.clientY - sy; place(); };
+      const up = () => {
+        try { grip.releasePointerCapture(e.pointerId); } catch (err) {}
+        grip.style.cursor = "grab";
+        // the reader's own listeners may have started a text selection under the card while dragging
+        try { w.getSelection().removeAllRanges(); } catch (err) {}
+        try { pv._setSelectionRanges(); if (pv._render) pv._render(); } catch (err) {}
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+    });
+    grip.addEventListener("dblclick", (e) => { e.stopPropagation(); drag.dx = 0; drag.dy = 0; place(); });
+    box.appendChild(grip);
     place();
     layer.append(mark, ...extraMarks, box);
     // the page also moves without changing size when the viewer is resized (side pane opened / closed)
@@ -3428,7 +3494,7 @@ function createCLITrans(env) {
     pw.changeHeadline(tr("整篇翻译 · {0} · {1}", engineLabel(engine), tr(LAYOUTS[layout].title)));
     const line = new pw.ItemProgress(null, shortTitle);
     line.setText(tr("启动 pdf2zh_next…（首次加载模型约 10–30 秒）"));
-    const job = { id: ++jobSeq, title: shortTitle, engine, line, pw, proc: null, cancelled: false, done: false };
+    const job = { id: ++jobSeq, title: shortTitle, engine, line, pw, proc: null, cancelled: false, done: false, itemID: att.id, parentID: att.parentItemID || null };
     job.marker = tr("点击此窗口可取消（任务 {0}）", job.id);
     pw.addDescription(job.marker + tr("；也可以右键条目 →「Verso：取消整篇翻译」"));
     pw.show();
@@ -3605,6 +3671,93 @@ function createCLITrans(env) {
     return added;
   }
 
+  // ------------------------------------------------ item pane: a Verso section for the selected paper
+  // (also shown in the reader's side pane). What Verso has made for this paper, and one-click actions.
+  let paneKey = null;
+  function paneItem(item) {
+    if (!item) return null;
+    if (item.isRegularItem()) return item;
+    if (item.isAttachment() && isPDF(item) && !isTranslationAttachment(item)) return item.parentItem || item;
+    return null;
+  }
+  /** Pure: is this note one Verso wrote (quick summary, abstract translation, selection notes)? */
+  function isVersoNoteTitle(title) {
+    const t = String(title || "");
+    return /^(?:速读|Summary)[：:]/.test(t) || t === "摘要译文" || t === tr("摘要译文") || t === (pref("noteTitle") || "划词翻译笔记");
+  }
+  function renderPane(doc, body, item) {
+    body.replaceChildren();
+    const it = paneItem(item);
+    if (!it) return;
+    const win = doc.defaultView;
+    const h = (tag, css, text) => { const e = doc.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; };
+    const wrap = h("div", "display:flex;flex-direction:column;gap:7px;padding:2px 0 4px;font-size:13px;line-height:1.5;");
+    const label = (text) => h("div", "font-size:11.5px;opacity:.65;", text);
+    const link = (text, onClick) => {
+      const a = h("a", "cursor:pointer;color:var(--accent-blue, #2E6BD8);text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", text);
+      a.addEventListener("click", (e) => { e.preventDefault(); onClick(); });
+      return a;
+    };
+    const rerender = () => { try { renderPane(doc, body, item); } catch (e) { LOG(e); } };
+    const act = (text, fn) => {
+      const b = h("button", "font-size:12px;padding:2px 9px;margin:0 5px 5px 0;cursor:pointer;", text);
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { await fn(); } catch (e) { if (!(e && e.cancelled)) { LOG(e); Zotero.alert(win, "Verso", String((e && e.message) || e)); } }
+        finally { b.disabled = false; rerender(); }
+      });
+      return b;
+    };
+    if (it.isRegularItem()) {
+      const t = titleFromExtra(it.getField("extra"));
+      wrap.append(label(tr("译文标题")), h("div", t ? "" : "opacity:.55;", t || tr("还没有（点下方「翻译标题和摘要」）")));
+    }
+    const jobs = [...docJobs.values()].filter((j) => j.parentID === it.id || j.itemID === it.id);
+    if (jobs.length) {
+      const row = h("div", "display:flex;align-items:center;gap:8px;", tr("整篇翻译进行中（{0}）", jobs.length));
+      row.appendChild(act(tr("取消"), async () => { for (const j of jobs) cancelJob(j); }));
+      wrap.appendChild(row);
+    }
+    const kids = it.isRegularItem() ? it.getAttachments().map((id) => Zotero.Items.get(id)) : [];
+    const pdfs = kids.filter((a) => isTranslationAttachment(a));
+    if (pdfs.length) {
+      wrap.appendChild(label(tr("双语 PDF")));
+      for (const a of pdfs) wrap.appendChild(link(a.getField("title"), () => Zotero.Reader.open(a.id)));
+    }
+    const notes = it.isRegularItem() ? it.getNotes().map((id) => Zotero.Items.get(id)).filter((n) => !n.deleted && isVersoNoteTitle(n.getNoteTitle())) : [];
+    if (notes.length) {
+      wrap.appendChild(label(tr("Verso 笔记")));
+      for (const n of notes) wrap.appendChild(link(n.getNoteTitle(), () => { try { Zotero.getActiveZoteroPane().selectItem(n.id); } catch (e) { LOG(e); } }));
+    }
+    const btns = h("div", "display:flex;flex-wrap:wrap;margin-top:2px;");
+    btns.append(
+      act(tr("一键速读"), () => summarizePaper(it)),
+      act(tr("翻译标题和摘要"), () => translateMetadata([it])),
+      act(tr("提取术语"), () => suggestTerms(it, win)),
+      act(tr("翻译全部高亮"), () => translateAllAnnotations(it)),
+      act(tr("整篇翻译"), () => translateDocument(it, win, lastEngine(it))),
+    );
+    wrap.appendChild(btns);
+    body.appendChild(wrap);
+  }
+  function registerItemPane() {
+    if (paneKey || !Zotero.ItemPaneManager || !Zotero.ItemPaneManager.registerSection) return;
+    try {
+      const icon = env.rootURI + "content/icons/icon.svg";
+      paneKey = Zotero.ItemPaneManager.registerSection({
+        paneID: "verso", pluginID: env.pluginID,
+        header: { l10nID: "verso-pane-header", icon },
+        sidenav: { l10nID: "verso-pane-sidenav", icon },
+        onItemChange: ({ item, setEnabled }) => setEnabled(!!paneItem(item)),
+        onRender: ({ doc, body, item }) => { try { renderPane(doc, body, item); } catch (e) { LOG("pane render failed", e); } },
+      }) || null;
+    } catch (e) { LOG("item pane section failed", e); }
+  }
+  function unregisterItemPane() {
+    if (!paneKey) return;
+    try { Zotero.ItemPaneManager.unregisterSection(paneKey); } catch (e) {}
+    paneKey = null;
+  }
   // ------------------------------------------------ titles & abstracts: translations for the item list
   // The translated title goes into the item's Extra field ("Verso-Title: …", one line Verso owns), which
   // a column of the item list shows; the abstract's translation becomes a child note.
@@ -4112,7 +4265,7 @@ function createCLITrans(env) {
     checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, stopCodexServer: () => stopCodexServer(), version: env.version,
     getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree, diagnostics,
     summarizePaper, translateAllAnnotations, startAnnotationTranslation, stopAnnotationTranslation,
-    translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn, detectEngines,
+    translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn, detectEngines, registerItemPane, unregisterItemPane,
     resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels,
     // exported for tests
     _t: {
@@ -4121,7 +4274,7 @@ function createCLITrans(env) {
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, isSingleWord, parseDictionary, lookupWord, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, isVersoNoteTitle, paneItem, isSingleWord, parseDictionary, lookupWord, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

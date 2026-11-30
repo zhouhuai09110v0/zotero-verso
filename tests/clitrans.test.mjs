@@ -782,3 +782,20 @@ describe("first-run guide", () => {
     assert.equal(load({ prefs: { deepseekApiKey: "sk-x" } }).mod.detectEngines().find((e) => e.engine === "deepseek").ok, true);
   });
 });
+
+describe("item pane section", () => {
+  test("recognises the notes Verso writes", () => {
+    for (const s of ["速读：Strategic inventories", "Summary: X", "摘要译文", "划词翻译笔记"]) assert.ok(t.isVersoNoteTitle(s), s);
+    for (const s of ["My notes", "速读笔记", ""]) assert.ok(!t.isVersoNoteTitle(s), s);
+  });
+  test("shows for papers and their PDFs, not for notes or translations", () => {
+    const paper = { isRegularItem: () => true };
+    const pdf = { isRegularItem: () => false, isAttachment: () => true, attachmentContentType: "application/pdf", parentItem: paper, getField: () => "Paper", attachmentFilename: "p.pdf" };
+    const dual = { ...pdf, getField: () => "双语对照（左右） · GPT" };
+    const note = { isRegularItem: () => false, isAttachment: () => false };
+    assert.equal(t.paneItem(paper), paper);
+    assert.equal(t.paneItem(pdf), paper);
+    assert.equal(t.paneItem(dual), null);
+    assert.equal(t.paneItem(note), null);
+  });
+});

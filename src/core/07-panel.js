@@ -161,10 +161,48 @@
       }
     };
 
+    // ---- compare: with 对比 on, another engine's translation is added below instead of replacing
+    let compare = false;
+    const compared = new Set();
+    const compareBox = doc.createElement("div");
+    const runCompare = async (eng) => {
+      if (eng === current.engine || compared.has(eng)) return;
+      compared.add(eng);
+      const b = engineBtns[eng];
+      if (b) { b.style.borderStyle = "dashed"; b.style.borderColor = T.onBg; }
+      const block = doc.createElement("div");
+      block.style.cssText = "margin-top:8px;padding-top:7px;border-top:1px dashed " + T.line + ";";
+      const head = doc.createElement("div");
+      head.style.cssText = "font-size:11.5px;color:" + T.sub + ";margin-bottom:3px;";
+      head.textContent = tr("{0} 翻译中…", engineLabel(eng));
+      const body = doc.createElement("div");
+      body.style.cssText = "font-size:" + cardFontSize() + "px;line-height:1.7;white-space:pre-wrap;word-break:break-word;user-select:text;-moz-user-select:text;";
+      block.append(head, body);
+      compareBox.appendChild(block);
+      const t0 = Date.now();
+      try {
+        const text = String(await translate(source, eng, { onPartial: (s) => { body.textContent = s.replace(/\*\*/g, ""); } })).trim();
+        if (splitMath(text).some((x) => x.t !== "text")) { body.textContent = ""; body.appendChild(renderAnswer(doc, text)); } else body.textContent = text;
+        head.textContent = engineLabel(eng) + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s";
+      } catch (e) {
+        head.textContent = engineLabel(eng);
+        body.textContent = "⚠️ " + ((e && e.message) || e);
+      }
+    };
     for (const k of Object.keys(ENGINES).filter((e) => e !== "openai" || openaiConfigured())) {
-      engineBtns[k] = mkPill(doc, ENGINES[k].label, () => run(k));
+      engineBtns[k] = mkPill(doc, ENGINES[k].label, () => (compare && current.text ? runCompare(k) : run(k)));
       foot.appendChild(engineBtns[k]);
     }
+    const cmp = mkPill(doc, tr("对比"), () => {
+      compare = !compare;
+      cmp.style.background = compare ? T.onBg : "transparent";
+      cmp.style.color = compare ? T.onFg : T.sub;
+      if (!compare) { compareBox.replaceChildren(); compared.clear(); for (const b of Object.values(engineBtns)) b.style.borderStyle = "solid"; paint(current.engine); }
+    });
+    cmp.title = tr("打开后，再点其他引擎会把它的译文加在下面，方便比较");
+    cmp.style.borderColor = T.line;
+    cmp.style.color = T.sub;
+    foot.appendChild(cmp);
     paint(null);
     acts.appendChild(status);
     const copy = mkPill(doc, tr("复制"), (b) => {
@@ -215,7 +253,7 @@
       acts.appendChild(x);
     }
 
-    root.append(result, loader, foot);
+    root.append(result, loader, compareBox, foot);
     if (auto) run(ENGINES[engine] ? engine : defaultEngine());
     return { root, run };
   }
