@@ -201,6 +201,11 @@
    *  over the current version. Zotero restarts the plugin by itself; nothing to uninstall. */
   async function installUpdate(info, onProgress) {
     if (!info || !info.available || !info.file) throw new Error("没有可安装的新版本。");
+    // update.json is fetched over plain HTTPS with no signature of its own: without a sha256 hash to
+    // check the downloaded .xpi against, a compromised mirror could serve a malicious build undetected.
+    if (!/^sha256:[0-9a-f]{64}$/i.test(String(info.hash || ""))) {
+      throw new Error("更新清单缺少有效的文件校验哈希（sha256），为安全起见已拒绝安装。请到 GitHub 手动下载 " + info.file + " 后覆盖安装。");
+    }
     const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
     const errors = [];
     for (const src of UPDATE_SOURCES) {
