@@ -37,6 +37,33 @@
     }, fresh);
   }
 
+  /** Pure: asks a model for a short dictionary entry of one English word. */
+  function wordPrompt(langName) {
+    const lang = langName || "简体中文";
+    return "You are a concise English–" + lang + " dictionary for researchers. For the word given, list its common parts " +
+      "of speech, at most three, one per line: the abbreviation (n. / v. / adj. / adv. / prep. / conj.), a space, then two to " +
+      "four short " + lang + " senses separated by \"；\", the most common (and the academic one, if any) first. " +
+      "Output only these lines: no phonetics, no examples, no explanations, no Markdown.";
+  }
+  /** One word: a dictionary entry ("n. 恢复力；韧性") instead of a bare translation. */
+  async function translateWord(word, engine, { fresh, onPartial } = {}) {
+    word = String(word || "").trim();
+    engine = engine || defaultEngine();
+    if (!ENGINES[engine]) throw new Error("未知引擎：" + engine);
+    return memoized(memoKey("w", engine, word), () => {
+      if (engine === "google") return translateGoogle(word, pref("targetLang") || "zh-CN", { dict: true });
+      return callLLM(engine, wordPrompt(pref("targetLangName") || "简体中文"), word, { onDelta: onPartial });
+    }, fresh);
+  }
+  /** Pure: [{ pos, text }] from a dictionary entry; lines without a part of speech keep pos "". */
+  function parseSenses(text) {
+    return String(text || "").split(/\n+/).map((l) => l.replace(/^[\s*•\-]+/, "").replace(/\*\*/g, "").trim()).filter(Boolean).slice(0, 6)
+      .map((l) => {
+        const m = l.match(/^((?:n|v|vt|vi|adj|adv|prep|conj|pron|int|det|art|num|abbr|aux|phr|pref|suf)\.)\s*(.+)$/i);
+        return m ? { pos: m[1].toLowerCase(), text: m[2].trim() } : { pos: "", text: l };
+      });
+  }
+
   // ------------------------------------------- batched LLM translation (whole documents)
   function batchSystemPrompt(langName, glossary) {
     return translatorSystemPrompt(langName, glossary) +

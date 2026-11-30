@@ -3,7 +3,7 @@
   // app-server is started on first use, stops after 10 idle minutes or when the plugin shuts down, and each
   // call runs in its own throw-away (ephemeral) thread. If it cannot be used, calls go through `codex exec`.
   const CODEX_IDLE_MS = 10 * 60 * 1000;
-  let codexSrv = null;          // { proc, rpc, threads, active, stderr, dead, idleTimer, ready }
+  const codexServers = new Map(); // CODEX_HOME ("" = the default login) -> { proc, rpc, threads, active, stderr, dead, idleTimer, ready, home }
   let codexSrvFailures = 0;     // after two failed starts this session, use `codex exec` only
 
   /** Pure: names of the MCP servers a Codex config.toml defines ([mcp_servers.NAME]), for switching them off. */
@@ -79,28 +79,28 @@
       }
     };
   }
-  async function readCodexConfig() {
-    const home = envVar("CODEX_HOME") || joinPath(homeDir(), ".codex");
+  async function readCodexConfig(account) {
+    const home = account || envVar("CODEX_HOME") || joinPath(homeDir(), ".codex");
     try { return String(await Zotero.File.getContentsAsync(joinPath(home, "config.toml"))); } catch (e) { return ""; }
   }
   function codexIdleCheck(srv) {
     if (srv.idleTimer) { env.clearTimeout(srv.idleTimer); srv.idleTimer = null; }
     if (srv.active === 0 && !srv.dead) srv.idleTimer = env.setTimeout(() => { if (srv.active === 0) stopCodexServer(srv); }, CODEX_IDLE_MS);
   }
-  function stopCodexServer(srv = codexSrv) {
-    if (!srv) return;
+  function stopCodexServer(srv) {
+    if (!srv) { for (const s of [...codexServers.values()]) stopCodexServer(s); return; }
     srv.dead = true;
     if (srv.idleTimer) { env.clearTimeout(srv.idleTimer); srv.idleTimer = null; }
     try { srv.proc && srv.proc.kill(); } catch (e) {}
     if (srv.proc) liveProcs.delete(srv.proc);
-    if (codexSrv === srv) codexSrv = null;
+    if (codexServers.get(srv.home) === srv) codexServers.delete(srv.home);
   }
-  async function startCodexServer() {
+  async function startCodexServer(home = "") {
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
     const spec = await launchSpec(codex);
     const dropped = new Set();
-    const mcpOff = pref("codexLite") ? codexMcpServerNames(await readCodexConfig()) : [];
+    const mcpOff = pref("codexLite") ? codexMcpServerNames(await readCodexConfig(home)) : [];
     for (let attempt = 0; attempt < 6; attempt++) {
       const args = ["app-server"];
       for (const f of CODEX_DISABLE) if (!dropped.has(f)) args.push("--disable", f);
@@ -108,13 +108,13 @@
       const proc = await env.Subprocess.call({
         command: spec.command,
         arguments: spec.prefix.concat(args),
-        environment: Object.assign({ PATH: searchPATH(), NO_COLOR: "1" }, await aiProxyEnv()),
+        environment: Object.assign({ PATH: searchPATH(), NO_COLOR: "1" }, await aiProxyEnv(), home ? { CODEX_HOME: home } : {}),
         environmentAppend: true,
         workdir: tmpDir(),
         stderr: "pipe",
       });
       liveProcs.add(proc);
-      const srv = { proc, threads: new Map(), active: 0, stderr: "", dead: false, idleTimer: null };
+      const srv = { proc, threads: new Map(), active: 0, stderr: "", dead: false, idleTimer: null, home };
       srv.rpc = createRpc((s) => { proc.stdin.write(s).catch((e) => LOG("app-server write failed", e)); }, {
         onNotification: (m) => { for (const h of srv.threads.values()) h(m); },
       });
@@ -134,7 +134,7 @@
         const tail = srv.stderr.trim().split("\n").slice(-3).join("\n");
         srv.dead = true;
         liveProcs.delete(proc);
-        if (codexSrv === srv) codexSrv = null;
+        if (codexServers.get(home) === srv) codexServers.delete(home);
         const err = new Error("Codex 后台服务已退出" + (tail ? "：\n" + tail : ""));
         srv.rpc.failAll(err);
         for (const h of srv.threads.values()) h({ method: "verso/exit", params: {}, error: err });
@@ -154,25 +154,38 @@
     }
     throw new Error("Codex 后台服务启动失败");
   }
-  async function codexServer() {
-    if (codexSrv && !codexSrv.dead) return codexSrv.ready;
-    const srv = { dead: false };
-    codexSrv = srv;
-    srv.ready = startCodexServer().then((real) => {
-      if (codexSrv === srv) codexSrv = real; else stopCodexServer(real); // stopped while starting
+  async function codexServer(home = "") {
+    const cur = codexServers.get(home);
+    if (cur && !cur.dead) return cur.ready;
+    const srv = { dead: false, home };
+    codexServers.set(home, srv);
+    srv.ready = startCodexServer(home).then((real) => {
+      if (codexServers.get(home) === srv) codexServers.set(home, real); else stopCodexServer(real); // stopped while starting
       real.ready = Promise.resolve(real);
       return real;
-    }, (e) => { if (codexSrv === srv) codexSrv = null; throw e; });
+    }, (e) => { if (codexServers.get(home) === srv) codexServers.delete(home); throw e; });
     return srv.ready;
   }
-  /** One question to the warm app-server. Errors before the turn started carry `beforeTurn`. */
-  async function codexTurn(system, user, images, { onDelta, timeoutMs } = {}) {
+  /** Pure: whether an app-server notification shows the model working (thinking or writing), as opposed to
+   *  the turn merely being set up — while a model is at capacity, Codex sends nothing of the first kind. */
+  function codexModelActive(m) {
+    const method = String((m && m.method) || "");
+    if (/delta|reasoning/i.test(method)) return true;
+    const item = m && m.params && m.params.item;
+    return method === "item/started" && !!item && item.type !== "userMessage";
+  }
+  /** One question to the warm app-server of one account (home). Errors before the turn started carry
+   *  `beforeTurn`. With `stallMs`, a turn in which the model shows no sign of work for that long is given up
+   *  (e.stalled): when its model is at capacity, Codex silently waits minutes before retrying. */
+  async function codexTurn(system, user, images, { onDelta, timeoutMs, home = "", stallMs = 0 } = {}) {
     let written = 0; // characters the model has written so far: a timeout then means "too slow", not "unreachable"
+    let stallTimer = null;
+    const alive = () => { if (stallTimer) { env.clearTimeout(stallTimer); stallTimer = null; } };
     const listen = onDelta;
-    onDelta = (s) => { written = s.length; if (listen) listen(s); };
+    onDelta = (s) => { written = s.length; alive(); if (listen) listen(s); };
     let srv, tid = null, started = false, timer = null;
     try {
-      srv = await codexServer();
+      srv = await codexServer(home);
     } catch (e) { e.beforeTurn = true; throw e; }
     srv.active++;
     codexIdleCheck(srv);
@@ -186,7 +199,7 @@
       if (!tid) throw new Error("app-server 没有返回 thread id");
       const result = new Promise((done, fail) => {
         const track = codexTurnTracker(tid, { onDelta, done, fail });
-        srv.threads.set(tid, (m) => (m.error ? fail(m.error) : track(m)));
+        srv.threads.set(tid, (m) => { if (m.error) return fail(m.error); if (codexModelActive(m)) alive(); track(m); });
       });
       const input = (images || []).map((path) => ({ type: "localImage", path })).concat([{ type: "text", text: String(user || "") }]);
       const effort = (pref("codexEffort") || "").trim();
@@ -194,12 +207,22 @@
       started = true;
       const turnId = ts && ts.turn && ts.turn.id;
       const limit = new Promise((_, fail) => {
+        if (stallMs) {
+          stallTimer = env.setTimeout(() => {
+            stallTimer = null;
+            srv.rpc.request("turn/interrupt", { threadId: tid, turnId }, 10000).catch(() => {});
+            const e = new Error(tr("{0} 秒内没有任何回应", Math.round(stallMs / 1000)));
+            e.stalled = true;
+            fail(e);
+          }, stallMs);
+        }
         timer = env.setTimeout(() => {
           srv.rpc.request("turn/interrupt", { threadId: tid, turnId }, 10000).catch(() => {});
           const e = new Error(written
             ? tr("模型在 {0} 秒内没有写完（已写 {1} 字）", Math.round((timeoutMs || 180000) / 1000), written)
-            : "超时被终止（" + Math.round((timeoutMs || 180000) / 1000) + " 秒）");
+            : tr("{0} 秒内没有任何回应", Math.round((timeoutMs || 180000) / 1000)));
           e.slow = !!written;
+          e.stalled = !written;
           fail(e);
         }, timeoutMs || 180000);
       });
@@ -209,6 +232,7 @@
       throw e;
     } finally {
       if (timer) env.clearTimeout(timer);
+      if (stallTimer) env.clearTimeout(stallTimer);
       if (tid) { srv.threads.delete(tid); if (!srv.dead) srv.rpc.request("thread/unsubscribe", { threadId: tid }, 10000).catch(() => {}); }
       srv.active--;
       codexIdleCheck(srv);
@@ -217,6 +241,123 @@
 
   /** Timeout of one CLI call: the caller's (long tasks such as a summary), else the "单次超时" setting. */
   function cliTimeoutMs(opts) { return (opts && opts.timeoutMs) || (Number(pref("cliTimeoutSec")) || 180) * 1000; }
+  // ---- several ChatGPT accounts (Codex homes): when one gives no answer — typically its model is at capacity,
+  // which Codex answers with a silent wait of minutes — the next account is tried. Accounts come from:
+  // ~/.codex (the usual login); the ones added in Verso's settings (each its own folder under ~/.verso/codex-accounts,
+  // logged in with `codex login`); the profiles of "Codex 多开助手", if installed; folders typed in the settings.
+  function versoAccountsDir() { return joinPath(homeDir(), ".verso", "codex-accounts"); }
+  /** Pure: a folder name from an account name the user typed ("" when nothing usable is left). */
+  function accountFolderName(name) {
+    return String(name || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 40);
+  }
+  /** Pure: accounts from the profile manager's profiles.json. */
+  function codexProfilesFrom(json) {
+    let d = json;
+    if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { return []; } }
+    const list = d && Array.isArray(d.profiles) ? d.profiles : [];
+    return list.filter((p) => p && p.paths && p.paths.codexHome && p.status !== "deleted" && p.status !== "archived")
+      .map((p) => ({ id: "profile:" + String(p.id || p.paths.codexHome), name: String(p.name || p.id), home: String(p.paths.codexHome) }));
+  }
+  function defaultCodexAccount() { return { id: "default", name: tr("默认账号"), home: "" }; }
+  /** The accounts Verso can use, stored in a pref; folders without a login (auth.json) are left out. */
+  async function detectCodexAccounts() {
+    const out = [defaultCodexAccount()];
+    try {
+      const dir = versoAccountsDir();
+      if (fileExists(dir)) {
+        for (const p of (await IOUtils.getChildren(dir)).sort()) {
+          const name = p.split(/[\\/]/).pop();
+          out.push({ id: "verso:" + name, name, home: p, own: true });
+        }
+      }
+    } catch (e) { LOG("reading Verso's GPT accounts failed", e); }
+    try {
+      const pm = joinPath(homeDir(), "Library", "Application Support", "codex-profile-manager", "profiles.json");
+      if (fileExists(pm)) out.push(...codexProfilesFrom(await Zotero.File.getContentsAsync(pm)));
+    } catch (e) { LOG("reading Codex profiles failed", e); }
+    for (const h of String(pref("codexExtraHomes") || "").split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) {
+      out.push({ id: "dir:" + h, name: h.split(/[\\/]/).filter(Boolean).slice(-2).join("/"), home: h });
+    }
+    const seen = new Set(), def = joinPath(homeDir(), ".codex").replace(/[\\/]+$/, "");
+    const list = out.filter((a) => {
+      const k = a.home && a.home.replace(/[\\/]+$/, "") !== def ? a.home : "default"; // ~/.codex is the default login
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return !a.home || fileExists(joinPath(a.home, "auth.json"));
+    });
+    setPref("codexAccounts", JSON.stringify(list));
+    return list;
+  }
+  let codexLoginProc = null;
+  /** Logs another ChatGPT account in: a new folder of its own, then `codex login` there, which opens the browser.
+   *  `onURL` gets the sign-in address, for a private window when the browser is signed in to another account. */
+  async function loginCodexAccount(name, { onURL } = {}) {
+    const codex = resolveTool("codex");
+    if (!codex) throw new Error(tr("找不到 Codex CLI，请先在「GPT / Claude」里配置好 GPT"));
+    if (codexLoginProc) throw new Error(tr("已经有一个登录在进行"));
+    const folder = accountFolderName(name);
+    if (!folder) throw new Error(tr("请填写账号名称"));
+    const home = joinPath(versoAccountsDir(), folder);
+    if (fileExists(home)) throw new Error(tr("已经有名为「{0}」的账号", folder));
+    await IOUtils.makeDirectory(home, { createAncestors: true });
+    let url = "", r;
+    try {
+      r = await runProcess(codex, ["login"], {
+        workdir: tmpDir(), timeoutMs: 15 * 60000, proxy: true, env: { CODEX_HOME: home },
+        onStart: (p) => { codexLoginProc = p; },
+        onOutput: (s) => {
+          const m = !url && s.match(/https:\/\/[^\s"'<>]*(?:oauth|auth)[^\s"'<>]*/i);
+          if (m) { url = m[0]; if (onURL) { try { onURL(url); } catch (e) {} } }
+        },
+      });
+    } finally { codexLoginProc = null; }
+    if (!fileExists(joinPath(home, "auth.json"))) {
+      try { await IOUtils.remove(home, { recursive: true }); } catch (e) {}
+      throw new Error(r.killed ? tr("登录已取消或超时") : tr("没有登录成功：") + errText(r));
+    }
+    const list = await detectCodexAccounts();
+    return list.find((a) => a.home === home) || null;
+  }
+  function cancelCodexLogin() {
+    if (!codexLoginProc) return false;
+    try { codexLoginProc.kill(); } catch (e) {}
+    return true;
+  }
+  /** Removes an account added in Verso's settings (its folder, with its login). Others are managed elsewhere. */
+  async function removeCodexAccount(id) {
+    const a = codexAccounts().find((x) => x.id === id);
+    if (!a || !a.own || !String(a.home).startsWith(versoAccountsDir())) throw new Error(tr("只能移除在 Verso 里添加的账号"));
+    const srv = codexServers.get(a.home);
+    if (srv) stopCodexServer(srv);
+    await IOUtils.remove(a.home, { recursive: true });
+    if (pref("codexAccount") === id) setPref("codexAccount", "auto");
+    return detectCodexAccounts();
+  }
+  function codexAccounts() {
+    try { const l = JSON.parse(pref("codexAccounts") || "[]"); if (Array.isArray(l) && l.length) return l; } catch (e) {}
+    return [defaultCodexAccount()];
+  }
+  const codexCooldown = new Map(); // account id -> time until which it is tried last
+  let codexActive = null;          // the account that answered last: tried first
+  let codexLastAccount = null;
+  /** Pure: the accounts to try, in order. A chosen account alone; "auto": the last good one first, cooling ones last. */
+  function codexOrder(list, chosen, active, cooldown, now) {
+    if (chosen && chosen !== "auto") { const a = list.find((x) => x.id === chosen); return [a || list[0]]; }
+    const cooling = (a) => (cooldown.get(a.id) || 0) > now;
+    const ok = list.filter((a) => !cooling(a)).sort((a, b) => (b.id === active) - (a.id === active));
+    return ok.concat(list.filter(cooling).sort((a, b) => cooldown.get(a.id) - cooldown.get(b.id)));
+  }
+  /** Seconds without a single word before the next account is tried (long tasks: longer). */
+  function codexStallMs(opts) {
+    const s = Number(pref("codexStallSec")) || 25;
+    return (opts && opts.timeoutMs > 300000 ? Math.max(60, s) : s) * 1000;
+  }
+  const CAPACITY_RE = /capacity|overloaded|try a different model|usage limit|rate.?limit/i;
+  function silentHint(manyAccounts) {
+    return "\n\n" + tr("GPT 一个字都没有回。常见原因是 OpenAI 服务端满载（模型繁忙），和网络无关。") +
+      (manyAccounts ? tr("所有 GPT 账号都试过了。") : tr("可以在设置 →「引擎」→「GPT 账号」里添加其他 ChatGPT 账号，满载时自动切换。")) +
+      tr("也可以稍后重试，或先换用 Claude / DeepSeek。");
+  }
   function slowHint() {
     return "\n\n" + tr("模型已经在写，只是写得慢（网络或服务端较慢）。可以稍后重试，换用 DeepSeek / Claude，或在设置 →「引擎」里调大「单次超时」。");
   }
@@ -225,16 +366,32 @@
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
     const timeoutMs = cliTimeoutMs(opts);
+    const accounts = codexAccounts();
+    const order = codexOrder(accounts, pref("codexAccount") || "auto", codexActive, codexCooldown, Date.now());
     if (pref("codexAppServer") !== false && codexSrvFailures < 2) {
-      try {
-        return await withCliSlot(() => codexTurn(system, user, images, { onDelta, timeoutMs }));
-      } catch (e) {
-        const msg = String((e && e.message) || e);
-        if (!e.beforeTurn) throw new Error("Codex 调用失败：" + msg + (e.slow ? slowHint() : await netHint(msg, "Codex（OpenAI）")));
-        codexSrvFailures++;
-        LOG("Codex app-server not usable, using codex exec:", msg);
+      for (let i = 0; i < order.length; i++) {
+        const acct = order[i], more = i < order.length - 1;
+        try {
+          const out = await withCliSlot(() => codexTurn(system, user, images, { onDelta, timeoutMs, home: acct.home, stallMs: more ? codexStallMs(opts) : 0 }));
+          if (codexActive !== acct.id) LOG("GPT answered with account", acct.name);
+          codexActive = acct.id;
+          codexLastAccount = acct;
+          return out;
+        } catch (e) {
+          const msg = String((e && e.message) || e);
+          if (e.stalled || CAPACITY_RE.test(msg)) {
+            codexCooldown.set(acct.id, Date.now() + 10 * 60 * 1000);
+            LOG("GPT account gave no answer, next one:", acct.name, msg);
+            if (more) continue;
+            throw new Error("Codex 调用失败：" + msg + silentHint(order.length > 1));
+          }
+          if (e.beforeTurn && !more) { codexSrvFailures++; LOG("Codex app-server not usable, using codex exec:", msg); break; }
+          if (e.beforeTurn) continue;
+          throw new Error("Codex 调用失败：" + msg + (e.slow ? slowHint() : await netHint(msg, "Codex（OpenAI）")));
+        }
       }
     }
+    const execHome = order[0] && order[0].home;
     return withCliSlot(async () => {
       const work = tmpDir();
       const id = uid();
@@ -246,7 +403,7 @@
         r = await runWithFlagFallback(
           codex, (d) => buildCodexArgs(outFile, work, d, insFile, null, images),
           ["--ephemeral", "--color", "--ignore-user-config"],
-          { stdin: user, workdir: work, timeoutMs: cliTimeoutMs(opts), proxy: true },
+          { stdin: user, workdir: work, timeoutMs: cliTimeoutMs(opts), proxy: true, env: execHome ? { CODEX_HOME: execHome } : undefined },
         );
       } finally { try { await IOUtils.remove(insFile); } catch (e) {} }
       let text = "";
@@ -260,7 +417,8 @@
   async function listCodexModels() {
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI");
-    const r = await runProcess(codex, ["debug", "models"], { workdir: tmpDir(), timeoutMs: 60000, proxy: true });
+    const acct = codexAccounts().find((a) => a.id === (pref("codexAccount") || codexActive)) || codexAccounts()[0];
+    const r = await runProcess(codex, ["debug", "models"], { workdir: tmpDir(), timeoutMs: 60000, proxy: true, env: acct.home ? { CODEX_HOME: acct.home } : undefined });
     const d = JSON.parse(r.stdout);
     return (d.models || []).filter((m) => m.visibility !== "hide")
       .map((m) => ({ id: m.slug, name: m.display_name || m.slug, description: m.description || "" }));
@@ -396,7 +554,10 @@
   function engineLabel(engine) {
     const e = ENGINES[engine];
     if (!e) return engine;
-    if (engine === "codex") return e.label + "（" + (pref("codexModel") || "默认") + "）";
+    if (engine === "codex") {
+      const acct = codexLastAccount && codexAccounts().length > 1 && codexLastAccount.id !== "default" ? " · " + codexLastAccount.name : "";
+      return e.label + "（" + (pref("codexModel") || "默认") + acct + "）";
+    }
     if (engine === "claude") return e.label + "（" + (pref("claudeModel") || "默认") + "）";
     if (engine === "gemini") return e.label + "（" + (geminiChannel() === "agy" ? agyModel() : geminiModel()) + "）";
     if (engine === "deepseek") return e.label + "（" + deepseekModel() + "）";

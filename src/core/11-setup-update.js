@@ -307,7 +307,8 @@
     lines.push("Prefs: " + DIAG_PREFS.map((k) => k + "=" + JSON.stringify(pref(k) === undefined ? null : pref(k))).join(", "));
     lines.push("Keys: " + SECRET_NAMES.map((k) => k + (secret(k) ? " ✓" : " –")).join(", ") + " · MCP token " + ((pref("mcpToken") || "").trim() ? "✓" : "–"));
     try { lines.push("Proxy: " + ((await proxyLabel()) || "none")); } catch (e) { lines.push("Proxy: ?"); }
-    lines.push("Codex app-server: " + (codexSrv && !codexSrv.dead ? "running" : "not running") + ", failed starts " + codexSrvFailures +
+    lines.push("Codex app-server: " + ([...codexServers.values()].filter((x) => !x.dead).length || "not") + " running, failed starts " + codexSrvFailures +
+      " · GPT accounts " + codexAccounts().length + (codexLastAccount ? " (last answered: " + codexLastAccount.name + ")" : "") +
       " · running processes " + liveProcs.size + " · document jobs " + docJobs.size);
     try {
       const envText = await Promise.race([checkEnvironment(), sleep(20000).then(() => "(environment check timed out)")]);

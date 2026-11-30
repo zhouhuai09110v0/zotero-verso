@@ -58,11 +58,14 @@ export function fakeLogins({ broken = false } = {}) {
 
 /** A stand-in for `codex app-server` on Subprocess: answers the JSON-RPC calls Verso makes and streams
  *  `reply(text)` back in pieces. `script` can override what happens per spawn / per turn. */
-export function fakeCodex({ reply = (u) => "译文：" + u, failTurn = null, unknownFlag = null, exitAtStart = false, stall = false } = {}) {
-  const log = { spawns: [], requests: [], unsubscribed: [], interrupted: [] };
+// hangHomes: CODEX_HOMEs ("" = none set) whose turns never get an answer, as when the model is at capacity
+export function fakeCodex({ reply = (u) => "译文：" + u, failTurn = null, unknownFlag = null, exitAtStart = false, stall = false, hangHomes = [] } = {}) {
+  const log = { spawns: [], homes: [], turns: [], requests: [], unsubscribed: [], interrupted: [] };
   const Subprocess = {
-    call: async ({ arguments: args }) => {
+    call: async ({ arguments: args, environment = {} }) => {
+      const home = environment.CODEX_HOME || "";
       log.spawns.push(args);
+      log.homes.push(home);
       const out = [], errOut = [];
       let closed = false;
       const wakes = new Map(); // one waiting reader per queue
@@ -94,7 +97,10 @@ export function fakeCodex({ reply = (u) => "译文：" + u, failTurn = null, unk
               else if (m.method === "turn/start") {
                 const tid = m.params.threadId, text = m.params.input.filter((i) => i.type === "text").map((i) => i.text).join("");
                 emit({ id: m.id, result: { turn: { id: "turn-" + tid, status: "inProgress" } } });
-                if (text === "HANG") continue;
+                log.turns.push(home);
+                emit({ method: "turn/started", params: { threadId: tid, turn: { id: "turn-" + tid } } });
+                emit({ method: "item/started", params: { threadId: tid, item: { type: "userMessage", id: "u1" } } });
+                if (text === "HANG" || hangHomes.includes(home)) continue;
                 setTimeout(() => {
                   if (failTurn) {
                     emit({ method: "error", params: { threadId: tid, turnId: "x", willRetry: false, error: { message: failTurn } } });

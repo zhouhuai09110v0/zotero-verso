@@ -62,3 +62,7 @@ pref("extensions.zotero.clitrans.docParallel", 1);
 pref("extensions.zotero.clitrans.wordLookup", true);
 pref("extensions.zotero.clitrans.cardFontSize", "m");
 pref("extensions.zotero.clitrans.welcomeDone", false);
+pref("extensions.zotero.clitrans.codexAccount", "auto");
+pref("extensions.zotero.clitrans.codexAccounts", "");
+pref("extensions.zotero.clitrans.codexExtraHomes", "");
+pref("extensions.zotero.clitrans.codexStallSec", 25);

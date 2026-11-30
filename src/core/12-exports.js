@@ -31,7 +31,7 @@
     getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree, diagnostics,
     summarizePaper, translateAllAnnotations, startAnnotationTranslation, stopAnnotationTranslation,
     translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn, detectEngines, registerItemPane, unregisterItemPane,
-    resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels,
+    resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels, detectCodexAccounts, codexAccounts, loginCodexAccount, cancelCodexLogin, removeCodexAccount,
     // exported for tests
     _t: {
       parseGlossary, glossaryForText, glossaryToCSV, translatorSystemPrompt, cleanSelection,
@@ -39,7 +39,7 @@
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, cliTimeoutMs, LONG_TASK_MS, isVersoNoteTitle, paneItem, isSingleWord, parseDictionary, lookupWord, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, cliTimeoutMs, LONG_TASK_MS, isVersoNoteTitle, paneItem, isSingleWord, parseDictionary, lookupWord, parseGoogleDict, wordPrompt, translateWord, parseSenses, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, codexProfilesFrom, accountFolderName, codexOrder, codexModelActive, codexStallMs, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

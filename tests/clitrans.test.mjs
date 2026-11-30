@@ -511,9 +511,70 @@ describe("GPT through the Codex app-server", () => {
   test("a turn that runs too long is interrupted", async () => {
     const fake = fakeCodex();
     const { t: x } = codexLoad(fake);
-    await assert.rejects(x.codexTurn("S", "HANG", null, { timeoutMs: 30 }), /超时/);
+    await assert.rejects(x.codexTurn("S", "HANG", null, { timeoutMs: 30 }), /没有任何回应/);
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(fake.log.interrupted, ["t1"]);
+  });
+  // ---- several ChatGPT accounts
+  const ACCOUNTS = JSON.stringify([{ id: "default", name: "默认账号", home: "" }, { id: "b", name: "team2", home: "/h/b" }, { id: "c", name: "sandbox", home: "/h/c" }]);
+  test("an account that gives no answer is left for the next one, which is then used first", async () => {
+    const fake = fakeCodex({ hangHomes: [""] });
+    const { mod, t: x } = codexLoad(fake, { codexAccounts: ACCOUNTS, codexAccount: "auto", codexStallSec: 0.03 });
+    assert.equal(await x.callCodex("S", "one"), "译文：one");
+    assert.deepEqual(fake.log.turns, ["", "/h/b"]);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(fake.log.interrupted, ["t1"], "the stalled turn is stopped");
+    assert.equal(await x.callCodex("S", "two"), "译文：two");
+    assert.deepEqual(fake.log.turns, ["", "/h/b", "/h/b"], "the account that answered goes first");
+    assert.match(mod.engineLabel("codex"), /team2/);
+  });
+  test("when every account is silent the error says capacity, not network", async () => {
+    const fake = fakeCodex({ hangHomes: ["", "/h/b", "/h/c"] });
+    const { t: x } = codexLoad(fake, { codexAccounts: ACCOUNTS, codexAccount: "auto", codexStallSec: 0.02 });
+    const e = await x.callCodex("S", "x", null, { timeoutMs: 60 }).then(() => null, (err) => err);
+    assert.deepEqual(fake.log.turns, ["", "/h/b", "/h/c"]);
+    assert.match(e.message, /满载/);
+    assert.match(e.message, /所有 GPT 账号都试过了/);
+    assert.ok(!/连不上|代理/.test(e.message), e.message);
+  });
+  test("a chosen account is used alone", async () => {
+    const fake = fakeCodex({ hangHomes: [""] });
+    const { t: x } = codexLoad(fake, { codexAccounts: ACCOUNTS, codexAccount: "c", codexStallSec: 0.02 });
+    assert.equal(await x.callCodex("S", "y"), "译文：y");
+    assert.deepEqual(fake.log.homes, ["/h/c"]);
+  });
+  test("one account: a silent GPT suggests adding accounts", async () => {
+    const fake = fakeCodex({ hangHomes: [""] });
+    const { t: x } = codexLoad(fake);
+    const e = await x.callCodex("S", "x", null, { timeoutMs: 40 }).then(() => null, (err) => err);
+    assert.match(e.message, /满载/);
+    assert.match(e.message, /GPT 账号/);
+  });
+  test("account order, profiles and activity", () => {
+    const { t: x } = load();
+    const L = JSON.parse(ACCOUNTS);
+    const ids = (o) => Array.from(o, (a) => a.id);
+    assert.deepEqual(ids(x.codexOrder(L, "auto", null, new Map(), 0)), ["default", "b", "c"]);
+    assert.deepEqual(ids(x.codexOrder(L, "auto", "c", new Map(), 0)), ["c", "default", "b"]);
+    assert.deepEqual(ids(x.codexOrder(L, "auto", "default", new Map([["default", 50], ["b", 40]]), 10)), ["c", "b", "default"]);
+    assert.deepEqual(ids(x.codexOrder(L, "auto", null, new Map([["default", 5]]), 10)), ["default", "b", "c"], "cooldown over");
+    assert.deepEqual(ids(x.codexOrder(L, "b", null, new Map(), 0)), ["b"]);
+    assert.deepEqual(ids(x.codexOrder(L, "gone", null, new Map(), 0)), ["default"]);
+    const p = x.codexProfilesFrom(JSON.stringify({ profiles: [
+      { id: "team2", name: "周淮team2", paths: { codexHome: "/u/.codex-profiles/team2/codex-home" } },
+      { id: "old", name: "old", status: "deleted", paths: { codexHome: "/x" } },
+      { id: "nohome", name: "n", paths: {} },
+    ] }));
+    assert.deepEqual(JSON.parse(JSON.stringify(p)), [{ id: "profile:team2", name: "周淮team2", home: "/u/.codex-profiles/team2/codex-home" }]);
+    assert.equal(x.codexProfilesFrom("not json").length, 0);
+    assert.equal(x.accountFolderName("  工作/账号:2 "), "工作账号2");
+    assert.equal(x.accountFolderName("..\\.."), "");
+    assert.equal(x.accountFolderName(""), "");
+    assert.equal(x.codexModelActive({ method: "item/started", params: { item: { type: "userMessage" } } }), false);
+    assert.equal(x.codexModelActive({ method: "turn/started", params: {} }), false);
+    assert.equal(x.codexModelActive({ method: "item/started", params: { item: { type: "reasoning" } } }), true);
+    assert.equal(x.codexModelActive({ method: "item/reasoning/summaryTextDelta", params: {} }), true);
+    assert.equal(x.codexModelActive({ method: "item/agentMessage/delta", params: {} }), true);
   });
   test("a model that writes but does not finish in time is reported as slow, not unreachable", async () => {
     const fake = fakeCodex({ stall: true });
@@ -779,6 +840,25 @@ describe("word lookup and card style", () => {
   test("a missing word or no network gives no dictionary, quietly", async () => {
     const { t: x } = load({ zotero: { HTTP: { request: async () => { const e = new Error("404"); e.status = 404; throw e; } } } });
     assert.equal(await x.lookupWord("qwzxv"), null);
+  });
+  test("Chinese senses by part of speech: from Google's dictionary block, or from a model's lines", () => {
+    const g = [[["韧性", "resilience"]], [["noun", ["恢复力", "韧性", "弹性", "适应力", "第五个"]], ["adjective", ["有弹性的"]]]];
+    assert.equal(t.parseGoogleDict(g), "n. 恢复力；韧性；弹性；适应力\nadj. 有弹性的");
+    assert.equal(t.parseGoogleDict([[["韧性", "resilience"]]]), "");
+    assert.deepEqual(plain(t.parseSenses("n. 恢复力；韧性\n**adj.** 有弹性的\n- v.  反弹\n就是韧性")), [
+      { pos: "n.", text: "恢复力；韧性" }, { pos: "adj.", text: "有弹性的" }, { pos: "v.", text: "反弹" }, { pos: "", text: "就是韧性" }]);
+    assert.match(t.wordPrompt("简体中文"), /n\. \/ v\. \/ adj\./);
+  });
+  test("a single word asks the model for a dictionary entry, and remembers it", async () => {
+    const asked = [];
+    const { t: x } = load({ prefs: { openaiBaseURL: "http://localhost:11434/v1", openaiModel: "m", openaiPreset: "ollama" }, zotero: { HTTP: { request: async (m, url, o) => {
+      asked.push(JSON.parse(o.body).messages[0].content);
+      return { status: 200, response: { choices: [{ message: { content: "n. 恢复力；韧性" } }] } };
+    } } } });
+    assert.equal(await x.translateWord("resilience", "openai"), "n. 恢复力；韧性");
+    assert.equal(await x.translateWord("resilience", "openai"), "n. 恢复力；韧性");
+    assert.equal(asked.length, 1);
+    assert.match(asked[0], /dictionary/);
   });
   test("card text size from the setting", () => {
     assert.equal(load().t.cardFontSize(), 14.5);

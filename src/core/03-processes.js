@@ -205,7 +205,7 @@
     for (const p of liveProcs) { try { p.kill(); n++; } catch (e) {} }
     liveProcs.clear();
     for (const job of docJobs.values()) job.cancelled = true;
-    if (codexSrv) stopCodexServer(codexSrv); // also clears its idle timer
+    stopCodexServer(); // every account's server; also clears their idle timers
     return n;
   }
 

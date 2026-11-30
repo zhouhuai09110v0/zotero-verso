@@ -196,11 +196,22 @@ function createCLITrans(env) {
     if (rest) chunks.push(rest);
     return chunks;
   }
-  async function translateGoogle(text, tl) {
+  const POS_ABBR = { noun: "n.", verb: "v.", adjective: "adj.", adverb: "adv.", preposition: "prep.", conjunction: "conj.",
+    pronoun: "pron.", interjection: "int.", exclamation: "int.", determiner: "det.", article: "art.", numeral: "num.",
+    abbreviation: "abbr.", prefix: "pref.", suffix: "suf.", "auxiliary verb": "aux.", phrase: "phr." };
+  /** Pure: Google's dictionary block (dt=bd) as lines "n. 恢复力；韧性；弹性", or "" when it has none. */
+  function parseGoogleDict(json) {
+    const bd = Array.isArray(json) && Array.isArray(json[1]) ? json[1] : [];
+    return bd.filter((e) => Array.isArray(e) && typeof e[0] === "string" && Array.isArray(e[1]) && e[1].length)
+      .slice(0, 4)
+      .map((e) => (POS_ABBR[e[0].toLowerCase()] || e[0] + ".") + " " + e[1].slice(0, 4).join("；"))
+      .join("\n");
+  }
+  async function translateGoogle(text, tl, { dict } = {}) {
     const parts = [];
     for (const chunk of chunkText(text, 4000)) {
-      const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
-        encodeURIComponent(tl) + "&dt=t";
+      const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&hl=en&tl=" +
+        encodeURIComponent(tl) + "&dt=t" + (dict ? "&dt=bd" : "");
       // Google answers a rate-limited network with a redirect to its "sorry" captcha page (HTTP 429).
       // Zotero would retry that for a long time, which looked like "nothing happens": fail fast instead.
       const blocked = () => new Error("Google 暂时拒绝了当前网络的请求（触发了人机验证）。过一会儿再试，或直接点 GPT / Claude / Gemini。");
@@ -224,6 +235,7 @@ function createCLITrans(env) {
       let data = xhr.response;
       if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { throw blocked(); } }
       if (!Array.isArray(data)) throw blocked();
+      if (dict) { const d = parseGoogleDict(data); if (d) return d; }
       parts.push(parseGoogleResponse(data));
     }
     return parts.join("");
@@ -761,7 +773,7 @@ function createCLITrans(env) {
     for (const p of liveProcs) { try { p.kill(); n++; } catch (e) {} }
     liveProcs.clear();
     for (const job of docJobs.values()) job.cancelled = true;
-    if (codexSrv) stopCodexServer(codexSrv); // also clears its idle timer
+    stopCodexServer(); // every account's server; also clears their idle timers
     return n;
   }
 
@@ -883,7 +895,7 @@ function createCLITrans(env) {
   // app-server is started on first use, stops after 10 idle minutes or when the plugin shuts down, and each
   // call runs in its own throw-away (ephemeral) thread. If it cannot be used, calls go through `codex exec`.
   const CODEX_IDLE_MS = 10 * 60 * 1000;
-  let codexSrv = null;          // { proc, rpc, threads, active, stderr, dead, idleTimer, ready }
+  const codexServers = new Map(); // CODEX_HOME ("" = the default login) -> { proc, rpc, threads, active, stderr, dead, idleTimer, ready, home }
   let codexSrvFailures = 0;     // after two failed starts this session, use `codex exec` only
 
   /** Pure: names of the MCP servers a Codex config.toml defines ([mcp_servers.NAME]), for switching them off. */
@@ -959,28 +971,28 @@ function createCLITrans(env) {
       }
     };
   }
-  async function readCodexConfig() {
-    const home = envVar("CODEX_HOME") || joinPath(homeDir(), ".codex");
+  async function readCodexConfig(account) {
+    const home = account || envVar("CODEX_HOME") || joinPath(homeDir(), ".codex");
     try { return String(await Zotero.File.getContentsAsync(joinPath(home, "config.toml"))); } catch (e) { return ""; }
   }
   function codexIdleCheck(srv) {
     if (srv.idleTimer) { env.clearTimeout(srv.idleTimer); srv.idleTimer = null; }
     if (srv.active === 0 && !srv.dead) srv.idleTimer = env.setTimeout(() => { if (srv.active === 0) stopCodexServer(srv); }, CODEX_IDLE_MS);
   }
-  function stopCodexServer(srv = codexSrv) {
-    if (!srv) return;
+  function stopCodexServer(srv) {
+    if (!srv) { for (const s of [...codexServers.values()]) stopCodexServer(s); return; }
     srv.dead = true;
     if (srv.idleTimer) { env.clearTimeout(srv.idleTimer); srv.idleTimer = null; }
     try { srv.proc && srv.proc.kill(); } catch (e) {}
     if (srv.proc) liveProcs.delete(srv.proc);
-    if (codexSrv === srv) codexSrv = null;
+    if (codexServers.get(srv.home) === srv) codexServers.delete(srv.home);
   }
-  async function startCodexServer() {
+  async function startCodexServer(home = "") {
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
     const spec = await launchSpec(codex);
     const dropped = new Set();
-    const mcpOff = pref("codexLite") ? codexMcpServerNames(await readCodexConfig()) : [];
+    const mcpOff = pref("codexLite") ? codexMcpServerNames(await readCodexConfig(home)) : [];
     for (let attempt = 0; attempt < 6; attempt++) {
       const args = ["app-server"];
       for (const f of CODEX_DISABLE) if (!dropped.has(f)) args.push("--disable", f);
@@ -988,13 +1000,13 @@ function createCLITrans(env) {
       const proc = await env.Subprocess.call({
         command: spec.command,
         arguments: spec.prefix.concat(args),
-        environment: Object.assign({ PATH: searchPATH(), NO_COLOR: "1" }, await aiProxyEnv()),
+        environment: Object.assign({ PATH: searchPATH(), NO_COLOR: "1" }, await aiProxyEnv(), home ? { CODEX_HOME: home } : {}),
         environmentAppend: true,
         workdir: tmpDir(),
         stderr: "pipe",
       });
       liveProcs.add(proc);
-      const srv = { proc, threads: new Map(), active: 0, stderr: "", dead: false, idleTimer: null };
+      const srv = { proc, threads: new Map(), active: 0, stderr: "", dead: false, idleTimer: null, home };
       srv.rpc = createRpc((s) => { proc.stdin.write(s).catch((e) => LOG("app-server write failed", e)); }, {
         onNotification: (m) => { for (const h of srv.threads.values()) h(m); },
       });
@@ -1014,7 +1026,7 @@ function createCLITrans(env) {
         const tail = srv.stderr.trim().split("\n").slice(-3).join("\n");
         srv.dead = true;
         liveProcs.delete(proc);
-        if (codexSrv === srv) codexSrv = null;
+        if (codexServers.get(home) === srv) codexServers.delete(home);
         const err = new Error("Codex 后台服务已退出" + (tail ? "：\n" + tail : ""));
         srv.rpc.failAll(err);
         for (const h of srv.threads.values()) h({ method: "verso/exit", params: {}, error: err });
@@ -1034,25 +1046,38 @@ function createCLITrans(env) {
     }
     throw new Error("Codex 后台服务启动失败");
   }
-  async function codexServer() {
-    if (codexSrv && !codexSrv.dead) return codexSrv.ready;
-    const srv = { dead: false };
-    codexSrv = srv;
-    srv.ready = startCodexServer().then((real) => {
-      if (codexSrv === srv) codexSrv = real; else stopCodexServer(real); // stopped while starting
+  async function codexServer(home = "") {
+    const cur = codexServers.get(home);
+    if (cur && !cur.dead) return cur.ready;
+    const srv = { dead: false, home };
+    codexServers.set(home, srv);
+    srv.ready = startCodexServer(home).then((real) => {
+      if (codexServers.get(home) === srv) codexServers.set(home, real); else stopCodexServer(real); // stopped while starting
       real.ready = Promise.resolve(real);
       return real;
-    }, (e) => { if (codexSrv === srv) codexSrv = null; throw e; });
+    }, (e) => { if (codexServers.get(home) === srv) codexServers.delete(home); throw e; });
     return srv.ready;
   }
-  /** One question to the warm app-server. Errors before the turn started carry `beforeTurn`. */
-  async function codexTurn(system, user, images, { onDelta, timeoutMs } = {}) {
+  /** Pure: whether an app-server notification shows the model working (thinking or writing), as opposed to
+   *  the turn merely being set up — while a model is at capacity, Codex sends nothing of the first kind. */
+  function codexModelActive(m) {
+    const method = String((m && m.method) || "");
+    if (/delta|reasoning/i.test(method)) return true;
+    const item = m && m.params && m.params.item;
+    return method === "item/started" && !!item && item.type !== "userMessage";
+  }
+  /** One question to the warm app-server of one account (home). Errors before the turn started carry
+   *  `beforeTurn`. With `stallMs`, a turn in which the model shows no sign of work for that long is given up
+   *  (e.stalled): when its model is at capacity, Codex silently waits minutes before retrying. */
+  async function codexTurn(system, user, images, { onDelta, timeoutMs, home = "", stallMs = 0 } = {}) {
     let written = 0; // characters the model has written so far: a timeout then means "too slow", not "unreachable"
+    let stallTimer = null;
+    const alive = () => { if (stallTimer) { env.clearTimeout(stallTimer); stallTimer = null; } };
     const listen = onDelta;
-    onDelta = (s) => { written = s.length; if (listen) listen(s); };
+    onDelta = (s) => { written = s.length; alive(); if (listen) listen(s); };
     let srv, tid = null, started = false, timer = null;
     try {
-      srv = await codexServer();
+      srv = await codexServer(home);
     } catch (e) { e.beforeTurn = true; throw e; }
     srv.active++;
     codexIdleCheck(srv);
@@ -1066,7 +1091,7 @@ function createCLITrans(env) {
       if (!tid) throw new Error("app-server 没有返回 thread id");
       const result = new Promise((done, fail) => {
         const track = codexTurnTracker(tid, { onDelta, done, fail });
-        srv.threads.set(tid, (m) => (m.error ? fail(m.error) : track(m)));
+        srv.threads.set(tid, (m) => { if (m.error) return fail(m.error); if (codexModelActive(m)) alive(); track(m); });
       });
       const input = (images || []).map((path) => ({ type: "localImage", path })).concat([{ type: "text", text: String(user || "") }]);
       const effort = (pref("codexEffort") || "").trim();
@@ -1074,12 +1099,22 @@ function createCLITrans(env) {
       started = true;
       const turnId = ts && ts.turn && ts.turn.id;
       const limit = new Promise((_, fail) => {
+        if (stallMs) {
+          stallTimer = env.setTimeout(() => {
+            stallTimer = null;
+            srv.rpc.request("turn/interrupt", { threadId: tid, turnId }, 10000).catch(() => {});
+            const e = new Error(tr("{0} 秒内没有任何回应", Math.round(stallMs / 1000)));
+            e.stalled = true;
+            fail(e);
+          }, stallMs);
+        }
         timer = env.setTimeout(() => {
           srv.rpc.request("turn/interrupt", { threadId: tid, turnId }, 10000).catch(() => {});
           const e = new Error(written
             ? tr("模型在 {0} 秒内没有写完（已写 {1} 字）", Math.round((timeoutMs || 180000) / 1000), written)
-            : "超时被终止（" + Math.round((timeoutMs || 180000) / 1000) + " 秒）");
+            : tr("{0} 秒内没有任何回应", Math.round((timeoutMs || 180000) / 1000)));
           e.slow = !!written;
+          e.stalled = !written;
           fail(e);
         }, timeoutMs || 180000);
       });
@@ -1089,6 +1124,7 @@ function createCLITrans(env) {
       throw e;
     } finally {
       if (timer) env.clearTimeout(timer);
+      if (stallTimer) env.clearTimeout(stallTimer);
       if (tid) { srv.threads.delete(tid); if (!srv.dead) srv.rpc.request("thread/unsubscribe", { threadId: tid }, 10000).catch(() => {}); }
       srv.active--;
       codexIdleCheck(srv);
@@ -1097,6 +1133,123 @@ function createCLITrans(env) {
 
   /** Timeout of one CLI call: the caller's (long tasks such as a summary), else the "单次超时" setting. */
   function cliTimeoutMs(opts) { return (opts && opts.timeoutMs) || (Number(pref("cliTimeoutSec")) || 180) * 1000; }
+  // ---- several ChatGPT accounts (Codex homes): when one gives no answer — typically its model is at capacity,
+  // which Codex answers with a silent wait of minutes — the next account is tried. Accounts come from:
+  // ~/.codex (the usual login); the ones added in Verso's settings (each its own folder under ~/.verso/codex-accounts,
+  // logged in with `codex login`); the profiles of "Codex 多开助手", if installed; folders typed in the settings.
+  function versoAccountsDir() { return joinPath(homeDir(), ".verso", "codex-accounts"); }
+  /** Pure: a folder name from an account name the user typed ("" when nothing usable is left). */
+  function accountFolderName(name) {
+    return String(name || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 40);
+  }
+  /** Pure: accounts from the profile manager's profiles.json. */
+  function codexProfilesFrom(json) {
+    let d = json;
+    if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { return []; } }
+    const list = d && Array.isArray(d.profiles) ? d.profiles : [];
+    return list.filter((p) => p && p.paths && p.paths.codexHome && p.status !== "deleted" && p.status !== "archived")
+      .map((p) => ({ id: "profile:" + String(p.id || p.paths.codexHome), name: String(p.name || p.id), home: String(p.paths.codexHome) }));
+  }
+  function defaultCodexAccount() { return { id: "default", name: tr("默认账号"), home: "" }; }
+  /** The accounts Verso can use, stored in a pref; folders without a login (auth.json) are left out. */
+  async function detectCodexAccounts() {
+    const out = [defaultCodexAccount()];
+    try {
+      const dir = versoAccountsDir();
+      if (fileExists(dir)) {
+        for (const p of (await IOUtils.getChildren(dir)).sort()) {
+          const name = p.split(/[\\/]/).pop();
+          out.push({ id: "verso:" + name, name, home: p, own: true });
+        }
+      }
+    } catch (e) { LOG("reading Verso's GPT accounts failed", e); }
+    try {
+      const pm = joinPath(homeDir(), "Library", "Application Support", "codex-profile-manager", "profiles.json");
+      if (fileExists(pm)) out.push(...codexProfilesFrom(await Zotero.File.getContentsAsync(pm)));
+    } catch (e) { LOG("reading Codex profiles failed", e); }
+    for (const h of String(pref("codexExtraHomes") || "").split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) {
+      out.push({ id: "dir:" + h, name: h.split(/[\\/]/).filter(Boolean).slice(-2).join("/"), home: h });
+    }
+    const seen = new Set(), def = joinPath(homeDir(), ".codex").replace(/[\\/]+$/, "");
+    const list = out.filter((a) => {
+      const k = a.home && a.home.replace(/[\\/]+$/, "") !== def ? a.home : "default"; // ~/.codex is the default login
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return !a.home || fileExists(joinPath(a.home, "auth.json"));
+    });
+    setPref("codexAccounts", JSON.stringify(list));
+    return list;
+  }
+  let codexLoginProc = null;
+  /** Logs another ChatGPT account in: a new folder of its own, then `codex login` there, which opens the browser.
+   *  `onURL` gets the sign-in address, for a private window when the browser is signed in to another account. */
+  async function loginCodexAccount(name, { onURL } = {}) {
+    const codex = resolveTool("codex");
+    if (!codex) throw new Error(tr("找不到 Codex CLI，请先在「GPT / Claude」里配置好 GPT"));
+    if (codexLoginProc) throw new Error(tr("已经有一个登录在进行"));
+    const folder = accountFolderName(name);
+    if (!folder) throw new Error(tr("请填写账号名称"));
+    const home = joinPath(versoAccountsDir(), folder);
+    if (fileExists(home)) throw new Error(tr("已经有名为「{0}」的账号", folder));
+    await IOUtils.makeDirectory(home, { createAncestors: true });
+    let url = "", r;
+    try {
+      r = await runProcess(codex, ["login"], {
+        workdir: tmpDir(), timeoutMs: 15 * 60000, proxy: true, env: { CODEX_HOME: home },
+        onStart: (p) => { codexLoginProc = p; },
+        onOutput: (s) => {
+          const m = !url && s.match(/https:\/\/[^\s"'<>]*(?:oauth|auth)[^\s"'<>]*/i);
+          if (m) { url = m[0]; if (onURL) { try { onURL(url); } catch (e) {} } }
+        },
+      });
+    } finally { codexLoginProc = null; }
+    if (!fileExists(joinPath(home, "auth.json"))) {
+      try { await IOUtils.remove(home, { recursive: true }); } catch (e) {}
+      throw new Error(r.killed ? tr("登录已取消或超时") : tr("没有登录成功：") + errText(r));
+    }
+    const list = await detectCodexAccounts();
+    return list.find((a) => a.home === home) || null;
+  }
+  function cancelCodexLogin() {
+    if (!codexLoginProc) return false;
+    try { codexLoginProc.kill(); } catch (e) {}
+    return true;
+  }
+  /** Removes an account added in Verso's settings (its folder, with its login). Others are managed elsewhere. */
+  async function removeCodexAccount(id) {
+    const a = codexAccounts().find((x) => x.id === id);
+    if (!a || !a.own || !String(a.home).startsWith(versoAccountsDir())) throw new Error(tr("只能移除在 Verso 里添加的账号"));
+    const srv = codexServers.get(a.home);
+    if (srv) stopCodexServer(srv);
+    await IOUtils.remove(a.home, { recursive: true });
+    if (pref("codexAccount") === id) setPref("codexAccount", "auto");
+    return detectCodexAccounts();
+  }
+  function codexAccounts() {
+    try { const l = JSON.parse(pref("codexAccounts") || "[]"); if (Array.isArray(l) && l.length) return l; } catch (e) {}
+    return [defaultCodexAccount()];
+  }
+  const codexCooldown = new Map(); // account id -> time until which it is tried last
+  let codexActive = null;          // the account that answered last: tried first
+  let codexLastAccount = null;
+  /** Pure: the accounts to try, in order. A chosen account alone; "auto": the last good one first, cooling ones last. */
+  function codexOrder(list, chosen, active, cooldown, now) {
+    if (chosen && chosen !== "auto") { const a = list.find((x) => x.id === chosen); return [a || list[0]]; }
+    const cooling = (a) => (cooldown.get(a.id) || 0) > now;
+    const ok = list.filter((a) => !cooling(a)).sort((a, b) => (b.id === active) - (a.id === active));
+    return ok.concat(list.filter(cooling).sort((a, b) => cooldown.get(a.id) - cooldown.get(b.id)));
+  }
+  /** Seconds without a single word before the next account is tried (long tasks: longer). */
+  function codexStallMs(opts) {
+    const s = Number(pref("codexStallSec")) || 25;
+    return (opts && opts.timeoutMs > 300000 ? Math.max(60, s) : s) * 1000;
+  }
+  const CAPACITY_RE = /capacity|overloaded|try a different model|usage limit|rate.?limit/i;
+  function silentHint(manyAccounts) {
+    return "\n\n" + tr("GPT 一个字都没有回。常见原因是 OpenAI 服务端满载（模型繁忙），和网络无关。") +
+      (manyAccounts ? tr("所有 GPT 账号都试过了。") : tr("可以在设置 →「引擎」→「GPT 账号」里添加其他 ChatGPT 账号，满载时自动切换。")) +
+      tr("也可以稍后重试，或先换用 Claude / DeepSeek。");
+  }
   function slowHint() {
     return "\n\n" + tr("模型已经在写，只是写得慢（网络或服务端较慢）。可以稍后重试，换用 DeepSeek / Claude，或在设置 →「引擎」里调大「单次超时」。");
   }
@@ -1105,16 +1258,32 @@ function createCLITrans(env) {
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
     const timeoutMs = cliTimeoutMs(opts);
+    const accounts = codexAccounts();
+    const order = codexOrder(accounts, pref("codexAccount") || "auto", codexActive, codexCooldown, Date.now());
     if (pref("codexAppServer") !== false && codexSrvFailures < 2) {
-      try {
-        return await withCliSlot(() => codexTurn(system, user, images, { onDelta, timeoutMs }));
-      } catch (e) {
-        const msg = String((e && e.message) || e);
-        if (!e.beforeTurn) throw new Error("Codex 调用失败：" + msg + (e.slow ? slowHint() : await netHint(msg, "Codex（OpenAI）")));
-        codexSrvFailures++;
-        LOG("Codex app-server not usable, using codex exec:", msg);
+      for (let i = 0; i < order.length; i++) {
+        const acct = order[i], more = i < order.length - 1;
+        try {
+          const out = await withCliSlot(() => codexTurn(system, user, images, { onDelta, timeoutMs, home: acct.home, stallMs: more ? codexStallMs(opts) : 0 }));
+          if (codexActive !== acct.id) LOG("GPT answered with account", acct.name);
+          codexActive = acct.id;
+          codexLastAccount = acct;
+          return out;
+        } catch (e) {
+          const msg = String((e && e.message) || e);
+          if (e.stalled || CAPACITY_RE.test(msg)) {
+            codexCooldown.set(acct.id, Date.now() + 10 * 60 * 1000);
+            LOG("GPT account gave no answer, next one:", acct.name, msg);
+            if (more) continue;
+            throw new Error("Codex 调用失败：" + msg + silentHint(order.length > 1));
+          }
+          if (e.beforeTurn && !more) { codexSrvFailures++; LOG("Codex app-server not usable, using codex exec:", msg); break; }
+          if (e.beforeTurn) continue;
+          throw new Error("Codex 调用失败：" + msg + (e.slow ? slowHint() : await netHint(msg, "Codex（OpenAI）")));
+        }
       }
     }
+    const execHome = order[0] && order[0].home;
     return withCliSlot(async () => {
       const work = tmpDir();
       const id = uid();
@@ -1126,7 +1295,7 @@ function createCLITrans(env) {
         r = await runWithFlagFallback(
           codex, (d) => buildCodexArgs(outFile, work, d, insFile, null, images),
           ["--ephemeral", "--color", "--ignore-user-config"],
-          { stdin: user, workdir: work, timeoutMs: cliTimeoutMs(opts), proxy: true },
+          { stdin: user, workdir: work, timeoutMs: cliTimeoutMs(opts), proxy: true, env: execHome ? { CODEX_HOME: execHome } : undefined },
         );
       } finally { try { await IOUtils.remove(insFile); } catch (e) {} }
       let text = "";
@@ -1140,7 +1309,8 @@ function createCLITrans(env) {
   async function listCodexModels() {
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI");
-    const r = await runProcess(codex, ["debug", "models"], { workdir: tmpDir(), timeoutMs: 60000, proxy: true });
+    const acct = codexAccounts().find((a) => a.id === (pref("codexAccount") || codexActive)) || codexAccounts()[0];
+    const r = await runProcess(codex, ["debug", "models"], { workdir: tmpDir(), timeoutMs: 60000, proxy: true, env: acct.home ? { CODEX_HOME: acct.home } : undefined });
     const d = JSON.parse(r.stdout);
     return (d.models || []).filter((m) => m.visibility !== "hide")
       .map((m) => ({ id: m.slug, name: m.display_name || m.slug, description: m.description || "" }));
@@ -1276,7 +1446,10 @@ function createCLITrans(env) {
   function engineLabel(engine) {
     const e = ENGINES[engine];
     if (!e) return engine;
-    if (engine === "codex") return e.label + "（" + (pref("codexModel") || "默认") + "）";
+    if (engine === "codex") {
+      const acct = codexLastAccount && codexAccounts().length > 1 && codexLastAccount.id !== "default" ? " · " + codexLastAccount.name : "";
+      return e.label + "（" + (pref("codexModel") || "默认") + acct + "）";
+    }
     if (engine === "claude") return e.label + "（" + (pref("claudeModel") || "默认") + "）";
     if (engine === "gemini") return e.label + "（" + (geminiChannel() === "agy" ? agyModel() : geminiModel()) + "）";
     if (engine === "deepseek") return e.label + "（" + deepseekModel() + "）";
@@ -1335,6 +1508,33 @@ function createCLITrans(env) {
       const gl = glossaryForText(parseGlossary(pref("glossary")), text);
       return callLLM(engine, translatorSystemPrompt(pref("targetLangName") || "简体中文", gl), text, { onDelta: onPartial });
     }, fresh);
+  }
+
+  /** Pure: asks a model for a short dictionary entry of one English word. */
+  function wordPrompt(langName) {
+    const lang = langName || "简体中文";
+    return "You are a concise English–" + lang + " dictionary for researchers. For the word given, list its common parts " +
+      "of speech, at most three, one per line: the abbreviation (n. / v. / adj. / adv. / prep. / conj.), a space, then two to " +
+      "four short " + lang + " senses separated by \"；\", the most common (and the academic one, if any) first. " +
+      "Output only these lines: no phonetics, no examples, no explanations, no Markdown.";
+  }
+  /** One word: a dictionary entry ("n. 恢复力；韧性") instead of a bare translation. */
+  async function translateWord(word, engine, { fresh, onPartial } = {}) {
+    word = String(word || "").trim();
+    engine = engine || defaultEngine();
+    if (!ENGINES[engine]) throw new Error("未知引擎：" + engine);
+    return memoized(memoKey("w", engine, word), () => {
+      if (engine === "google") return translateGoogle(word, pref("targetLang") || "zh-CN", { dict: true });
+      return callLLM(engine, wordPrompt(pref("targetLangName") || "简体中文"), word, { onDelta: onPartial });
+    }, fresh);
+  }
+  /** Pure: [{ pos, text }] from a dictionary entry; lines without a part of speech keep pos "". */
+  function parseSenses(text) {
+    return String(text || "").split(/\n+/).map((l) => l.replace(/^[\s*•\-]+/, "").replace(/\*\*/g, "").trim()).filter(Boolean).slice(0, 6)
+      .map((l) => {
+        const m = l.match(/^((?:n|v|vt|vi|adj|adv|prep|conj|pron|int|det|art|num|abbr|aux|phr|pref|suf)\.)\s*(.+)$/i);
+        return m ? { pos: m[1].toLowerCase(), text: m[2].trim() } : { pos: "", text: l };
+      });
   }
 
   // ------------------------------------------- batched LLM translation (whole documents)
@@ -2167,10 +2367,10 @@ function createCLITrans(env) {
   // ------------------------------------------------- translate panel (shared UI)
   const UI = { ink: "#1C1B19", red: "#D8432E", teal: "#0F6E6E", tealSoft: "#E4F1EE", tealText: "#0B4A4A" };
   const THEMES = {
-    dark: { fg: "#FFFFFF", sub: "rgba(255,255,255,.62)", line: "rgba(255,255,255,.26)", onBg: "#FFFFFF", onFg: UI.ink, accent: UI.red },
-    teal: { fg: UI.tealText, sub: "rgba(11,74,74,.66)", line: "rgba(15,110,110,.34)", onBg: UI.teal, onFg: "#FFFFFF", accent: UI.teal },
+    dark: { fg: "#FFFFFF", sub: "rgba(255,255,255,.62)", line: "rgba(255,255,255,.26)", onBg: "#FFFFFF", onFg: UI.ink, accent: UI.red, mono: "#8FD3C8" },
+    teal: { fg: UI.tealText, sub: "rgba(11,74,74,.66)", line: "rgba(15,110,110,.34)", onBg: UI.teal, onFg: "#FFFFFF", accent: UI.teal, mono: UI.teal },
     // the paragraph card when Zotero / the system is in dark mode
-    tealDark: { fg: "#D6EFEA", sub: "rgba(214,239,234,.62)", line: "rgba(120,200,190,.32)", onBg: "#3BA89D", onFg: "#0C1F1D", accent: "#3BA89D", card: "#15302D" },
+    tealDark: { fg: "#D6EFEA", sub: "rgba(214,239,234,.62)", line: "rgba(120,200,190,.32)", onBg: "#3BA89D", onFg: "#0C1F1D", accent: "#3BA89D", card: "#15302D", mono: "#7FD6CB" },
   };
   function prefersDark(doc) {
     try { return !!doc.defaultView.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) { return false; }
@@ -2209,6 +2409,23 @@ function createCLITrans(env) {
     } catch (e) { /* not in the dictionary, or offline: the translation is enough */ }
     dictCache.set(word, out);
     return out;
+  }
+  const MONO = "ui-monospace,'SF Mono',Menlo,Consolas,monospace";
+  /** A dictionary entry as rows: the part of speech in the accent colour, then the senses. */
+  function renderSenses(doc, text, T) {
+    const box = doc.createElement("div");
+    for (const { pos, text: t } of parseSenses(text)) {
+      const row = doc.createElement("div");
+      if (pos) {
+        const p = doc.createElement("span");
+        p.textContent = pos;
+        p.style.cssText = "font-family:" + MONO + ";font-size:.9em;color:" + T.mono + ";margin-right:.5em;";
+        row.appendChild(p);
+      }
+      row.appendChild(doc.createTextNode(t));
+      box.appendChild(row);
+    }
+    return box;
   }
   function anim(el, frames, opts) {
     try { return el.animate(frames, opts); } catch (e) { return null; }
@@ -2250,7 +2467,30 @@ function createCLITrans(env) {
     acts.style.cssText = "display:flex;gap:5px;align-items:center;margin-left:auto;";
 
     let current = { engine: null, text: "" };
-    let dictShown = false;
+    // one English word: a dictionary card — the word and its phonetics, senses by part of speech, an English definition
+    const wordMode = pref("wordLookup") !== false && isSingleWord(source);
+    const head = doc.createElement("div"), defs = doc.createElement("div");
+    if (wordMode) {
+      const fs = cardFontSize();
+      head.style.cssText = "display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .6em;margin-bottom:5px;";
+      const w = doc.createElement("span");
+      w.textContent = String(source).trim();
+      w.style.cssText = "font-size:" + Math.round(fs * 1.4) + "px;font-weight:700;line-height:1.3;user-select:text;-moz-user-select:text;";
+      const ph = doc.createElement("span");
+      ph.style.cssText = "font-family:" + MONO + ";font-size:" + Math.round(fs * 0.95) + "px;color:" + T.mono + ";";
+      head.append(w, ph);
+      defs.style.cssText = "font-family:" + MONO + ";font-size:" + Math.max(11, Math.round(fs * 0.82)) + "px;line-height:1.6;color:" + T.sub + ";margin-top:8px;";
+      lookupWord(source).then((dict) => {
+        if (!dict) return;
+        ph.textContent = dict.phonetic || "";
+        const many = dict.meanings.length > 1;
+        for (const m of dict.meanings.slice(0, 2)) {
+          const d = doc.createElement("div");
+          d.textContent = (many ? (POS_ABBR[m.pos] || m.pos) + " " : "") + m.defs[0];
+          defs.appendChild(d);
+        }
+      });
+    }
     let runSeq = 0; // only the latest click may update the panel
     const engineBtns = {};
     const paint = (eng) => {
@@ -2291,32 +2531,16 @@ function createCLITrans(env) {
             } catch (e) { LOG("vision translation failed, falling back to text", e); }
           }
         }
-        if (text == null) text = await translate(source, eng, { onPartial: partial });
+        if (text == null) text = wordMode ? await translateWord(source, eng, { onPartial: partial }) : await translate(source, eng, { onPartial: partial });
         if (seq !== runSeq) return;
         const clean = String(text).replace(/<\/?(?:sup|sub|b|i|em|strong|span|p|br)\b[^>]*>/gi, "").trim();
         current = { engine: eng, text: clean };
         loader.style.display = "none";
         result.textContent = "";
-        if (viaImage || splitMath(clean).some((x) => x.t !== "text")) result.appendChild(renderAnswer(doc, clean));
+        if (wordMode) result.appendChild(renderSenses(doc, clean, T));
+        else if (viaImage || splitMath(clean).some((x) => x.t !== "text")) result.appendChild(renderAnswer(doc, clean));
         else result.textContent = clean;
         if (!streamed) anim(result, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "ease-out" });
-        if (!dictShown && pref("wordLookup") !== false && isSingleWord(source)) {
-          dictShown = true;
-          lookupWord(source).then((dict) => {
-            if (!dict) return;
-            const box = doc.createElement("div");
-            box.style.cssText = "margin-top:7px;padding-top:6px;border-top:1px dashed " + T.line + ";font-size:12.5px;line-height:1.55;color:" + T.sub + ";";
-            if (dict.phonetic) { const p = doc.createElement("div"); p.textContent = dict.phonetic; p.style.cssText = "font-family:ui-monospace,monospace;color:" + T.fg + ";"; box.appendChild(p); }
-            for (const m of dict.meanings) {
-              const row = doc.createElement("div");
-              const pos = doc.createElement("i");
-              pos.textContent = m.pos + " ";
-              row.append(pos, doc.createTextNode(m.defs.join(" · ")));
-              box.appendChild(row);
-            }
-            root.insertBefore(box, foot);
-          });
-        }
         status.textContent = "Verso · " + engineLabel(eng) + (viaImage ? tr(" · 看图") : "") + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s" + (note ? " · " + note : "");
       } catch (e) {
         if (seq !== runSeq) { LOG(e); return; }
@@ -2347,8 +2571,10 @@ function createCLITrans(env) {
       compareBox.appendChild(block);
       const t0 = Date.now();
       try {
-        const text = String(await translate(source, eng, { onPartial: (s) => { body.textContent = s.replace(/\*\*/g, ""); } })).trim();
-        if (splitMath(text).some((x) => x.t !== "text")) { body.textContent = ""; body.appendChild(renderAnswer(doc, text)); } else body.textContent = text;
+        const onPartial = (s) => { body.textContent = s.replace(/\*\*/g, ""); };
+        const text = String(await (wordMode ? translateWord(source, eng, { onPartial }) : translate(source, eng, { onPartial }))).trim();
+        if (wordMode) { body.textContent = ""; body.appendChild(renderSenses(doc, text, T)); }
+        else if (splitMath(text).some((x) => x.t !== "text")) { body.textContent = ""; body.appendChild(renderAnswer(doc, text)); } else body.textContent = text;
         head.textContent = engineLabel(eng) + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s";
       } catch (e) {
         head.textContent = engineLabel(eng);
@@ -2419,7 +2645,7 @@ function createCLITrans(env) {
       acts.appendChild(x);
     }
 
-    root.append(result, loader, compareBox, foot);
+    root.append(...(wordMode ? [head, result, loader, defs] : [result, loader]), compareBox, foot);
     if (auto) run(ENGINES[engine] ? engine : defaultEngine());
     return { root, run };
   }
@@ -4234,7 +4460,8 @@ function createCLITrans(env) {
     lines.push("Prefs: " + DIAG_PREFS.map((k) => k + "=" + JSON.stringify(pref(k) === undefined ? null : pref(k))).join(", "));
     lines.push("Keys: " + SECRET_NAMES.map((k) => k + (secret(k) ? " ✓" : " –")).join(", ") + " · MCP token " + ((pref("mcpToken") || "").trim() ? "✓" : "–"));
     try { lines.push("Proxy: " + ((await proxyLabel()) || "none")); } catch (e) { lines.push("Proxy: ?"); }
-    lines.push("Codex app-server: " + (codexSrv && !codexSrv.dead ? "running" : "not running") + ", failed starts " + codexSrvFailures +
+    lines.push("Codex app-server: " + ([...codexServers.values()].filter((x) => !x.dead).length || "not") + " running, failed starts " + codexSrvFailures +
+      " · GPT accounts " + codexAccounts().length + (codexLastAccount ? " (last answered: " + codexLastAccount.name + ")" : "") +
       " · running processes " + liveProcs.size + " · document jobs " + docJobs.size);
     try {
       const envText = await Promise.race([checkEnvironment(), sleep(20000).then(() => "(environment check timed out)")]);
@@ -4290,7 +4517,7 @@ function createCLITrans(env) {
     getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree, diagnostics,
     summarizePaper, translateAllAnnotations, startAnnotationTranslation, stopAnnotationTranslation,
     translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn, detectEngines, registerItemPane, unregisterItemPane,
-    resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels,
+    resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels, detectCodexAccounts, codexAccounts, loginCodexAccount, cancelCodexLogin, removeCodexAccount,
     // exported for tests
     _t: {
       parseGlossary, glossaryForText, glossaryToCSV, translatorSystemPrompt, cleanSelection,
@@ -4298,7 +4525,7 @@ function createCLITrans(env) {
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, cliTimeoutMs, LONG_TASK_MS, isVersoNoteTitle, paneItem, isSingleWord, parseDictionary, lookupWord, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, cliTimeoutMs, LONG_TASK_MS, isVersoNoteTitle, paneItem, isSingleWord, parseDictionary, lookupWord, parseGoogleDict, wordPrompt, translateWord, parseSenses, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, codexProfilesFrom, accountFolderName, codexOrder, codexModelActive, codexStallMs, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

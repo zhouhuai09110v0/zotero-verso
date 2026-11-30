@@ -173,6 +173,63 @@
           models.map((m) => "• " + m.id + (m.description ? " — " + m.description : "")).join("\n");
       } catch (e) { out.textContent = "⚠️ " + ((e && e.message) || e); }
     };
+    // ---- ChatGPT accounts (one CODEX_HOME each)
+    const fillAccounts = (list) => {
+      const ml = document.getElementById("clitrans-codex-account");
+      const popup = document.getElementById("clitrans-codex-account-popup");
+      const keep = Zotero.Prefs.get("extensions.zotero.clitrans.codexAccount", true) || "auto";
+      while (popup.children.length > 1) popup.lastChild.remove();
+      for (const a of list) {
+        const it = document.createXULElement("menuitem");
+        it.setAttribute("label", tr("只用：{0}", a.name));
+        it.setAttribute("value", a.id);
+        it.setAttribute("description", a.home ? a.home.replace(/^\/Users\/[^/]+/, "~") : "~/.codex");
+        popup.append(it);
+      }
+      ml.value = list.some((a) => a.id === keep) ? keep : "auto";
+    };
+    const detectAccounts = async (report) => {
+      try {
+        const list = await api.detectCodexAccounts();
+        fillAccounts(list);
+        if (report) out.textContent = tr("找到 {0} 个已登录的 GPT 账号：\n", list.length) +
+          list.map((a) => "• " + a.name + " — " + (a.home || "~/.codex")).join("\n") +
+          (list.length < 2 ? "\n\n" + tr("只有一个账号时无法自动切换。在其他目录登录 Codex 后，把目录填到「其他账号目录」，再点「检测账号」。") : "");
+      } catch (e) { if (report) out.textContent = "⚠️ " + ((e && e.message) || e); }
+    };
+    fillAccounts(api.codexAccounts());
+    if (!Zotero.Prefs.get("extensions.zotero.clitrans.codexAccounts", true)) detectAccounts(false);
+    document.getElementById("clitrans-codex-accounts").addEventListener("command", () => detectAccounts(true));
+    const addBtn = document.getElementById("clitrans-codex-add");
+    let loggingIn = false;
+    addBtn.addEventListener("command", async () => {
+      if (loggingIn) { api.cancelCodexLogin(); return; }
+      const v = { value: "" };
+      if (!Services.prompt.prompt(window, "Verso", tr("给这个 ChatGPT 账号起个名字（例如「工作账号」）："), v, null, {})) return;
+      loggingIn = true;
+      addBtn.setAttribute("label", tr("取消登录"));
+      out.textContent = tr("正在打开登录网页：请在浏览器里登录另一个 ChatGPT 账号，完成后回到这里。");
+      try {
+        const acct = await api.loginCodexAccount(v.value, {
+          onURL: (url) => {
+            out.textContent = tr("正在打开登录网页：请在浏览器里登录另一个 ChatGPT 账号，完成后回到这里。") + "\n\n" +
+              tr("浏览器里已经登录了别的账号？把下面的网址复制到无痕窗口里打开：") + "\n" + url;
+          },
+        });
+        fillAccounts(api.codexAccounts());
+        out.textContent = "✓ " + tr("已添加账号「{0}」。选「自动」时，一个账号满载会自动换到另一个。", acct ? acct.name : v.value);
+      } catch (e) { out.textContent = "⚠️ " + ((e && e.message) || e); }
+      finally { loggingIn = false; addBtn.setAttribute("label", tr("添加账号…")); }
+    });
+    document.getElementById("clitrans-codex-remove").addEventListener("command", async () => {
+      const id = document.getElementById("clitrans-codex-account").value;
+      const a = api.codexAccounts().find((x) => x.id === id);
+      if (!a) { out.textContent = tr("先在「GPT 账号」里选中要移除的账号。"); return; }
+      if (!a.own) { out.textContent = tr("「{0}」不是在 Verso 里添加的，请在原来的地方管理它。", a.name); return; }
+      if (!Services.prompt.confirm(window, "Verso", tr("移除账号「{0}」？这会删除 Verso 为它保存的登录信息，之后需要重新登录才能再用。", a.name))) return;
+      try { fillAccounts(await api.removeCodexAccount(id)); out.textContent = "✓ " + tr("已移除账号「{0}」", a.name); }
+      catch (e) { out.textContent = "⚠️ " + ((e && e.message) || e); }
+    });
     document.getElementById("clitrans-codex-models").addEventListener("command", fillModels("codex", "Codex", () => api.listCodexModels()));
     document.getElementById("clitrans-gemini-models").addEventListener("command", fillModels("gemini", "Gemini API", () => api.listApiModels("gemini")));
     document.getElementById("clitrans-deepseek-models").addEventListener("command", fillModels("deepseek", "DeepSeek", () => api.listApiModels("deepseek")));

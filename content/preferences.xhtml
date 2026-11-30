@@ -157,6 +157,17 @@
           <menulist editable="true" preference="extensions.zotero.clitrans.codexEffort"><menupopup>
             <menuitem label="low（推荐，最快）" value="low"/><menuitem label="medium" value="medium"/><menuitem label="high" value="high"/>
           </menupopup></menulist></html:div>
+        <html:div class="row"><html:span class="k">GPT 账号</html:span>
+          <menulist id="clitrans-codex-account" preference="extensions.zotero.clitrans.codexAccount" style="flex:1"><menupopup id="clitrans-codex-account-popup">
+            <menuitem label="自动（一个账号满载时换下一个）" value="auto"/>
+          </menupopup></menulist>
+          <button id="clitrans-codex-accounts" label="检测账号"/></html:div>
+        <html:div class="row"><html:span class="k"></html:span>
+          <button id="clitrans-codex-add" label="添加账号…"/>
+          <button id="clitrans-codex-remove" label="移除所选账号"/></html:div>
+        <html:div class="hint">有多个 ChatGPT 订阅时，点「添加账号…」并起个名字，在打开的网页里登录另一个账号即可（浏览器已登录别的账号时，可以把网址复制到无痕窗口里登录）。选「自动」时，某个账号 25 秒内毫无动静（多半是 OpenAI 那边满载），就换下一个账号重试；没回应的账号 10 分钟内排到最后。用「Codex 多开助手」登录的账号会被自动识别。</html:div>
+        <html:div class="row"><html:span class="k">其他账号目录</html:span>
+          <html:input type="text" placeholder="可选：其他已登录的 CODEX_HOME 目录，多个用分号分隔" preference="extensions.zotero.clitrans.codexExtraHomes"/></html:div>
         <checkbox label="Codex 精简模式（不加载 ~/.codex/config.toml：跳过 hooks、MCP，更快更省额度）" preference="extensions.zotero.clitrans.codexLite"/>
         <checkbox label="GPT 边生成边显示（让 Codex 在后台常驻，第二次起明显更快；空闲 10 分钟自动退出）" preference="extensions.zotero.clitrans.codexAppServer"/>
         <html:div class="row"><html:span class="k">Claude Code 路径</html:span>

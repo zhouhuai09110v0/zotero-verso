@@ -16,11 +16,22 @@
     if (rest) chunks.push(rest);
     return chunks;
   }
-  async function translateGoogle(text, tl) {
+  const POS_ABBR = { noun: "n.", verb: "v.", adjective: "adj.", adverb: "adv.", preposition: "prep.", conjunction: "conj.",
+    pronoun: "pron.", interjection: "int.", exclamation: "int.", determiner: "det.", article: "art.", numeral: "num.",
+    abbreviation: "abbr.", prefix: "pref.", suffix: "suf.", "auxiliary verb": "aux.", phrase: "phr." };
+  /** Pure: Google's dictionary block (dt=bd) as lines "n. 恢复力；韧性；弹性", or "" when it has none. */
+  function parseGoogleDict(json) {
+    const bd = Array.isArray(json) && Array.isArray(json[1]) ? json[1] : [];
+    return bd.filter((e) => Array.isArray(e) && typeof e[0] === "string" && Array.isArray(e[1]) && e[1].length)
+      .slice(0, 4)
+      .map((e) => (POS_ABBR[e[0].toLowerCase()] || e[0] + ".") + " " + e[1].slice(0, 4).join("；"))
+      .join("\n");
+  }
+  async function translateGoogle(text, tl, { dict } = {}) {
     const parts = [];
     for (const chunk of chunkText(text, 4000)) {
-      const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
-        encodeURIComponent(tl) + "&dt=t";
+      const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&hl=en&tl=" +
+        encodeURIComponent(tl) + "&dt=t" + (dict ? "&dt=bd" : "");
       // Google answers a rate-limited network with a redirect to its "sorry" captcha page (HTTP 429).
       // Zotero would retry that for a long time, which looked like "nothing happens": fail fast instead.
       const blocked = () => new Error("Google 暂时拒绝了当前网络的请求（触发了人机验证）。过一会儿再试，或直接点 GPT / Claude / Gemini。");
@@ -44,6 +55,7 @@
       let data = xhr.response;
       if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { throw blocked(); } }
       if (!Array.isArray(data)) throw blocked();
+      if (dict) { const d = parseGoogleDict(data); if (d) return d; }
       parts.push(parseGoogleResponse(data));
     }
     return parts.join("");

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.15-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.16-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.15.xpi`](verso-0.9.15.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.16.xpi`](verso-0.9.16.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -197,6 +197,7 @@ DeepSeek 用官方 API：在 [platform.deepseek.com](https://platform.deepseek.c
 - GPT 的模型可以点「读取我的模型」，从你账号可用的模型里选；填了 API Key 的 Gemini 和 DeepSeek 也可以点「读取可用模型」，模型更新后不用等插件升级。
 - 找不到命令行工具时，可以手动填写完整路径。例如 Windows 下 npm 安装的 Codex 一般在 `C:\Users\你的用户名\AppData\Roaming\npm\codex.cmd`。
 - GPT 的译文和问答回答会边生成边显示：插件让 Codex 在后台常驻，第一次调用之后明显更快，空闲 10 分钟自动退出（设置里可关闭，关闭后回到每次单独启动）。
+- **多个 ChatGPT 账号**：设置 →「引擎」→「GPT 账号」点「添加账号…」，起个名字，在打开的网页里登录另一个 ChatGPT 账号（浏览器已登录别的账号时，把提示的网址复制到无痕窗口里登录）。每个账号的登录信息单独保存在 `~/.verso/codex-accounts/` 下，不影响你原来的 Codex；已经用其他方式（如「Codex 多开助手」）登录的账号会被自动识别，也可以手动填写 `CODEX_HOME` 目录。选「自动」时，一个账号 25 秒内毫无动静（多半是 OpenAI 服务端满载），插件自动换下一个账号重试；也可以固定只用某一个账号。
 - Claude 等命令行引擎每次调用仍需要几秒启动时间，所以划词翻译想要即时响应的话，建议默认引擎用 Google、DeepSeek 或填了 API Key 的 Gemini。
 
 ---
@@ -233,7 +234,7 @@ DeepSeek 用官方 API：在 [platform.deepseek.com](https://platform.deepseek.c
 | | 笔记标题 | 「存入笔记」写入的笔记名称 |
 | 段落翻译 | 快捷键 | `Alt` / `Ctrl` / `⌘·Win` / `Shift` + 点击，或关闭 |
 | | 段落翻译引擎 | 可跟随默认引擎，也可单独指定 |
-| GPT / Claude | CLI 路径、模型、推理强度 | 留空自动检测 |
+| GPT / Claude | CLI 路径、模型、推理强度、GPT 账号 | 留空自动检测；多个 ChatGPT 账号可自动切换 |
 | Gemini | API Key、模型、CLI 路径 | 二选一：API Key 或本机命令行 |
 | 整篇翻译 | 默认排版 | 四种排版之一 |
 | | 跳过参考文献 / 翻译图片中的文字 / 翻译表格 / 看图识别公式 | 按需开关 |
@@ -303,6 +304,9 @@ Google 的免费接口会对部分网络限流（返回人机验证页）。插�
 - 页面刚打开时文字还在加载，插件会提示「这一页的文字还在加载」，稍等再点；
 - 用命令行引擎（GPT / Claude）时需要等几秒，卡片上会有加载动画；
 - 检查设置里的段落翻译快捷键是否被改过或关闭。
+
+**GPT 一直转圈，最后报「没有任何回应」？**
+OpenAI 那边这个账号的模型满载时，Codex 不报错，而是安静地等几分钟再重试，看起来就像卡住了。这和网络无关。有多个 ChatGPT 订阅的话，在设置 →「引擎」→「GPT 账号」里点「添加账号…」登录其他账号并选「自动」，满载时会换到其他账号；也可以稍后重试，或先换用 Claude / DeepSeek。
 
 **GPT / Claude 翻译报「Reconnecting… 5/5」「Falling back from WebSockets」或超时？**
 Codex / Claude Code 连不上自己的服务器。常见于代理软件开的是「系统代理」模式：从程序坞或开始菜单打开的 Zotero 没有代理环境变量，而这些命令行工具不读取系统代理。0.7.3 起插件会自动把 Zotero 使用的系统代理交给它们，一般无需处理；报错里会写明插件使用的代理地址。仍失败时请确认代理软件在运行、节点可用，或改用代理软件的 TUN 模式。
@@ -379,6 +383,12 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.16**
+- 支持多个 ChatGPT 账号：设置 →「引擎」→「GPT 账号」→「添加账号…」，在浏览器里登录另一个账号即可；已用「Codex 多开助手」等方式登录的账号自动识别，也可以手动填写 CODEX_HOME 目录；
+- 选「自动」时，某个账号 25 秒内毫无动静（多半是 OpenAI 服务端满载），自动换下一个账号重试；没回应的账号 10 分钟内排到最后，之后的翻译直接走能用的账号；
+- GPT 完全没回应时，提示改为「OpenAI 服务端可能满载」，不再误报连不上服务器。
+- 查词卡片重新设计：选中单个英文单词时，卡片顶部显示单词和音标，下面按词性列出中文释义（如「n. 恢复力；韧性；弹性」），最后附一句英文释义。
 
 **0.9.15**
 - 修复：长论文「一键速读」「提取术语」在模型较慢时 180 秒超时。整篇论文的任务现在至少给 15 分钟，进度窗口实时显示「已写 N 字」；

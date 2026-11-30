@@ -1,10 +1,10 @@
   // ------------------------------------------------- translate panel (shared UI)
   const UI = { ink: "#1C1B19", red: "#D8432E", teal: "#0F6E6E", tealSoft: "#E4F1EE", tealText: "#0B4A4A" };
   const THEMES = {
-    dark: { fg: "#FFFFFF", sub: "rgba(255,255,255,.62)", line: "rgba(255,255,255,.26)", onBg: "#FFFFFF", onFg: UI.ink, accent: UI.red },
-    teal: { fg: UI.tealText, sub: "rgba(11,74,74,.66)", line: "rgba(15,110,110,.34)", onBg: UI.teal, onFg: "#FFFFFF", accent: UI.teal },
+    dark: { fg: "#FFFFFF", sub: "rgba(255,255,255,.62)", line: "rgba(255,255,255,.26)", onBg: "#FFFFFF", onFg: UI.ink, accent: UI.red, mono: "#8FD3C8" },
+    teal: { fg: UI.tealText, sub: "rgba(11,74,74,.66)", line: "rgba(15,110,110,.34)", onBg: UI.teal, onFg: "#FFFFFF", accent: UI.teal, mono: UI.teal },
     // the paragraph card when Zotero / the system is in dark mode
-    tealDark: { fg: "#D6EFEA", sub: "rgba(214,239,234,.62)", line: "rgba(120,200,190,.32)", onBg: "#3BA89D", onFg: "#0C1F1D", accent: "#3BA89D", card: "#15302D" },
+    tealDark: { fg: "#D6EFEA", sub: "rgba(214,239,234,.62)", line: "rgba(120,200,190,.32)", onBg: "#3BA89D", onFg: "#0C1F1D", accent: "#3BA89D", card: "#15302D", mono: "#7FD6CB" },
   };
   function prefersDark(doc) {
     try { return !!doc.defaultView.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) { return false; }
@@ -43,6 +43,23 @@
     } catch (e) { /* not in the dictionary, or offline: the translation is enough */ }
     dictCache.set(word, out);
     return out;
+  }
+  const MONO = "ui-monospace,'SF Mono',Menlo,Consolas,monospace";
+  /** A dictionary entry as rows: the part of speech in the accent colour, then the senses. */
+  function renderSenses(doc, text, T) {
+    const box = doc.createElement("div");
+    for (const { pos, text: t } of parseSenses(text)) {
+      const row = doc.createElement("div");
+      if (pos) {
+        const p = doc.createElement("span");
+        p.textContent = pos;
+        p.style.cssText = "font-family:" + MONO + ";font-size:.9em;color:" + T.mono + ";margin-right:.5em;";
+        row.appendChild(p);
+      }
+      row.appendChild(doc.createTextNode(t));
+      box.appendChild(row);
+    }
+    return box;
   }
   function anim(el, frames, opts) {
     try { return el.animate(frames, opts); } catch (e) { return null; }
@@ -84,7 +101,30 @@
     acts.style.cssText = "display:flex;gap:5px;align-items:center;margin-left:auto;";
 
     let current = { engine: null, text: "" };
-    let dictShown = false;
+    // one English word: a dictionary card — the word and its phonetics, senses by part of speech, an English definition
+    const wordMode = pref("wordLookup") !== false && isSingleWord(source);
+    const head = doc.createElement("div"), defs = doc.createElement("div");
+    if (wordMode) {
+      const fs = cardFontSize();
+      head.style.cssText = "display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .6em;margin-bottom:5px;";
+      const w = doc.createElement("span");
+      w.textContent = String(source).trim();
+      w.style.cssText = "font-size:" + Math.round(fs * 1.4) + "px;font-weight:700;line-height:1.3;user-select:text;-moz-user-select:text;";
+      const ph = doc.createElement("span");
+      ph.style.cssText = "font-family:" + MONO + ";font-size:" + Math.round(fs * 0.95) + "px;color:" + T.mono + ";";
+      head.append(w, ph);
+      defs.style.cssText = "font-family:" + MONO + ";font-size:" + Math.max(11, Math.round(fs * 0.82)) + "px;line-height:1.6;color:" + T.sub + ";margin-top:8px;";
+      lookupWord(source).then((dict) => {
+        if (!dict) return;
+        ph.textContent = dict.phonetic || "";
+        const many = dict.meanings.length > 1;
+        for (const m of dict.meanings.slice(0, 2)) {
+          const d = doc.createElement("div");
+          d.textContent = (many ? (POS_ABBR[m.pos] || m.pos) + " " : "") + m.defs[0];
+          defs.appendChild(d);
+        }
+      });
+    }
     let runSeq = 0; // only the latest click may update the panel
     const engineBtns = {};
     const paint = (eng) => {
@@ -125,32 +165,16 @@
             } catch (e) { LOG("vision translation failed, falling back to text", e); }
           }
         }
-        if (text == null) text = await translate(source, eng, { onPartial: partial });
+        if (text == null) text = wordMode ? await translateWord(source, eng, { onPartial: partial }) : await translate(source, eng, { onPartial: partial });
         if (seq !== runSeq) return;
         const clean = String(text).replace(/<\/?(?:sup|sub|b|i|em|strong|span|p|br)\b[^>]*>/gi, "").trim();
         current = { engine: eng, text: clean };
         loader.style.display = "none";
         result.textContent = "";
-        if (viaImage || splitMath(clean).some((x) => x.t !== "text")) result.appendChild(renderAnswer(doc, clean));
+        if (wordMode) result.appendChild(renderSenses(doc, clean, T));
+        else if (viaImage || splitMath(clean).some((x) => x.t !== "text")) result.appendChild(renderAnswer(doc, clean));
         else result.textContent = clean;
         if (!streamed) anim(result, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "ease-out" });
-        if (!dictShown && pref("wordLookup") !== false && isSingleWord(source)) {
-          dictShown = true;
-          lookupWord(source).then((dict) => {
-            if (!dict) return;
-            const box = doc.createElement("div");
-            box.style.cssText = "margin-top:7px;padding-top:6px;border-top:1px dashed " + T.line + ";font-size:12.5px;line-height:1.55;color:" + T.sub + ";";
-            if (dict.phonetic) { const p = doc.createElement("div"); p.textContent = dict.phonetic; p.style.cssText = "font-family:ui-monospace,monospace;color:" + T.fg + ";"; box.appendChild(p); }
-            for (const m of dict.meanings) {
-              const row = doc.createElement("div");
-              const pos = doc.createElement("i");
-              pos.textContent = m.pos + " ";
-              row.append(pos, doc.createTextNode(m.defs.join(" · ")));
-              box.appendChild(row);
-            }
-            root.insertBefore(box, foot);
-          });
-        }
         status.textContent = "Verso · " + engineLabel(eng) + (viaImage ? tr(" · 看图") : "") + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s" + (note ? " · " + note : "");
       } catch (e) {
         if (seq !== runSeq) { LOG(e); return; }
@@ -181,8 +205,10 @@
       compareBox.appendChild(block);
       const t0 = Date.now();
       try {
-        const text = String(await translate(source, eng, { onPartial: (s) => { body.textContent = s.replace(/\*\*/g, ""); } })).trim();
-        if (splitMath(text).some((x) => x.t !== "text")) { body.textContent = ""; body.appendChild(renderAnswer(doc, text)); } else body.textContent = text;
+        const onPartial = (s) => { body.textContent = s.replace(/\*\*/g, ""); };
+        const text = String(await (wordMode ? translateWord(source, eng, { onPartial }) : translate(source, eng, { onPartial }))).trim();
+        if (wordMode) { body.textContent = ""; body.appendChild(renderSenses(doc, text, T)); }
+        else if (splitMath(text).some((x) => x.t !== "text")) { body.textContent = ""; body.appendChild(renderAnswer(doc, text)); } else body.textContent = text;
         head.textContent = engineLabel(eng) + " · " + ((Date.now() - t0) / 1000).toFixed(1) + "s";
       } catch (e) {
         head.textContent = engineLabel(eng);
@@ -253,7 +279,7 @@
       acts.appendChild(x);
     }
 
-    root.append(result, loader, compareBox, foot);
+    root.append(...(wordMode ? [head, result, loader, defs] : [result, loader]), compareBox, foot);
     if (auto) run(ENGINES[engine] ? engine : defaultEngine());
     return { root, run };
   }
