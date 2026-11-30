@@ -366,6 +366,9 @@
 
 
   // ------------------------------------------------ one-click summary: a structured reading note
+  /** Time limit for whole-paper tasks (summary, terms): at least 15 minutes, or the "单次超时" setting if longer.
+   *  A slow day for Codex took 7 minutes for one summary of a 36-page review. */
+  function LONG_TASK_MS() { return Math.max(900, Number(pref("cliTimeoutSec")) || 180) * 1000; }
   /** Pure */
   function summaryPrompt(langName) {
     const lang = langName || "简体中文";
@@ -439,12 +442,16 @@
     pw.show();
     const t0 = Date.now();
     try {
-      const text = clipPaperText(await paperFullText(att));
+      const text = clipPaperText(await paperFullText(att), 50000);
       if (text.length < 300) throw new Error(tr("没能读到这篇 PDF 的文字（可能是扫描件）"));
       line.setText(tr("{0} 生成摘要…（全文 {1} 字）", engineLabel(engine), text.length));
       const abstract = parent ? parent.getField("abstractNote") : "";
       const user = "Title: " + title + (abstract ? "\n\nAbstract:\n" + abstract : "") + "\n\nFull text (extracted from the PDF, may be imperfect):\n" + text;
-      const md = String(await callLLM(engine, summaryPrompt(pref("targetLangName") || "简体中文"), user)).trim();
+      // a whole paper takes a while: a longer limit than one translation, and the progress as it is written
+      const md = String(await callLLM(engine, summaryPrompt(pref("targetLangName") || "简体中文"), user, {
+        timeoutMs: LONG_TASK_MS(),
+        onDelta: (s) => line.setText(tr("{0} 正在写… 已写 {1} 字", engineLabel(engine), s.length)),
+      })).trim();
       const note = new Zotero.Item("note");
       note.libraryID = att.libraryID;
       if (parent) note.parentID = parent.id;

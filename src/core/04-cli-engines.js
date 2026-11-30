@@ -167,6 +167,9 @@
   }
   /** One question to the warm app-server. Errors before the turn started carry `beforeTurn`. */
   async function codexTurn(system, user, images, { onDelta, timeoutMs } = {}) {
+    let written = 0; // characters the model has written so far: a timeout then means "too slow", not "unreachable"
+    const listen = onDelta;
+    onDelta = (s) => { written = s.length; if (listen) listen(s); };
     let srv, tid = null, started = false, timer = null;
     try {
       srv = await codexServer();
@@ -193,7 +196,11 @@
       const limit = new Promise((_, fail) => {
         timer = env.setTimeout(() => {
           srv.rpc.request("turn/interrupt", { threadId: tid, turnId }, 10000).catch(() => {});
-          fail(new Error("超时被终止（" + Math.round((timeoutMs || 180000) / 1000) + " 秒）"));
+          const e = new Error(written
+            ? tr("模型在 {0} 秒内没有写完（已写 {1} 字）", Math.round((timeoutMs || 180000) / 1000), written)
+            : "超时被终止（" + Math.round((timeoutMs || 180000) / 1000) + " 秒）");
+          e.slow = !!written;
+          fail(e);
         }, timeoutMs || 180000);
       });
       return await Promise.race([result, limit]);
@@ -208,16 +215,22 @@
     }
   }
 
-  async function callCodex(system, user, images, { onDelta } = {}) {
+  /** Timeout of one CLI call: the caller's (long tasks such as a summary), else the "单次超时" setting. */
+  function cliTimeoutMs(opts) { return (opts && opts.timeoutMs) || (Number(pref("cliTimeoutSec")) || 180) * 1000; }
+  function slowHint() {
+    return "\n\n" + tr("模型已经在写，只是写得慢（网络或服务端较慢）。可以稍后重试，换用 DeepSeek / Claude，或在设置 →「引擎」里调大「单次超时」。");
+  }
+  async function callCodex(system, user, images, opts = {}) {
+    const { onDelta } = opts || {};
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
-    const timeoutMs = (Number(pref("cliTimeoutSec")) || 180) * 1000;
+    const timeoutMs = cliTimeoutMs(opts);
     if (pref("codexAppServer") !== false && codexSrvFailures < 2) {
       try {
         return await withCliSlot(() => codexTurn(system, user, images, { onDelta, timeoutMs }));
       } catch (e) {
         const msg = String((e && e.message) || e);
-        if (!e.beforeTurn) throw new Error("Codex 调用失败：" + msg + await netHint(msg, "Codex（OpenAI）"));
+        if (!e.beforeTurn) throw new Error("Codex 调用失败：" + msg + (e.slow ? slowHint() : await netHint(msg, "Codex（OpenAI）")));
         codexSrvFailures++;
         LOG("Codex app-server not usable, using codex exec:", msg);
       }
@@ -233,7 +246,7 @@
         r = await runWithFlagFallback(
           codex, (d) => buildCodexArgs(outFile, work, d, insFile, null, images),
           ["--ephemeral", "--color", "--ignore-user-config"],
-          { stdin: user, workdir: work, timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+          { stdin: user, workdir: work, timeoutMs: cliTimeoutMs(opts), proxy: true },
         );
       } finally { try { await IOUtils.remove(insFile); } catch (e) {} }
       let text = "";
@@ -293,7 +306,8 @@
     };
   }
   const CLAUDE_OPTIONAL = ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands", "--include-partial-messages"];
-  async function callClaude(system, user, { onDelta } = {}) {
+  async function callClaude(system, user, opts = {}) {
+    const { onDelta } = opts || {};
     const claude = resolveTool("claude");
     if (!claude) throw new Error("找不到 Claude Code CLI，请在设置中填写路径");
     if (onDelta && pref("claudeStream") !== false) {
@@ -308,7 +322,7 @@
             return a;
           },
           CLAUDE_OPTIONAL,
-          { stdin: user, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true, onOutput: (s) => parser.feed(s) },
+          { stdin: user, workdir: tmpDir(), timeoutMs: cliTimeoutMs(opts), proxy: true, onOutput: (s) => parser.feed(s) },
         );
         parser.feed("\n");
         const res = parser.result;
@@ -321,7 +335,7 @@
       const r = await runWithFlagFallback(
         claude, (d) => buildClaudeArgs(system, d),
         ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands"],
-        { stdin: user, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+        { stdin: user, workdir: tmpDir(), timeoutMs: cliTimeoutMs(opts), proxy: true },
       );
       if (r.exitCode !== 0) throw new Error("Claude Code 调用失败：" + errText(r) + await netHint(r.stderr + r.stdout + errText(r), "Claude Code（Anthropic）"));
       return r.stdout.trim();
@@ -398,9 +412,9 @@
   async function callLLM(engine, system, user, opts) {
     if (engine === "codex") return callCodex(system, user, null, opts);
     if (engine === "claude") return callClaude(system, user, opts);
-    if (engine === "gemini") return callGemini(system, user);
-    if (engine === "deepseek") return callDeepSeek(system, user);
-    if (engine === "openai") return callOpenAI(system, user);
+    if (engine === "gemini") return callGemini(system, user, null, opts);
+    if (engine === "deepseek") return callDeepSeek(system, user, null, opts);
+    if (engine === "openai") return callOpenAI(system, user, null, opts);
     throw new Error("未知引擎：" + engine);
   }
 

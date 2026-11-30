@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.14-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.15-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.14.xpi`](verso-0.9.14.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.15.xpi`](verso-0.9.15.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -379,6 +379,10 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.15**
+- 修复：长论文「一键速读」「提取术语」在模型较慢时 180 秒超时。整篇论文的任务现在至少给 15 分钟，进度窗口实时显示「已写 N 字」；
+- 超时提示更准确：模型已经在写只是慢时，提示「写得慢」并给出建议，不再误报「连不上服务器、请开代理」。
 
 **0.9.14**
 - 条目侧栏新增 Verso 面板（阅读器右侧栏里也有）：显示译文标题、进行中的整篇翻译（可取消）、已生成的双语 PDF 和 Verso 笔记，并提供一键速读、翻译标题和摘要、提取术语、翻译全部高亮、整篇翻译按钮；

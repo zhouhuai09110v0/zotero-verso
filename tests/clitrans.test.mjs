@@ -515,6 +515,20 @@ describe("GPT through the Codex app-server", () => {
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(fake.log.interrupted, ["t1"]);
   });
+  test("a model that writes but does not finish in time is reported as slow, not unreachable", async () => {
+    const fake = fakeCodex({ stall: true });
+    const { t: x } = codexLoad(fake);
+    const e = await x.callCodex("S", "a long paper", null, { timeoutMs: 60 }).then(() => null, (err) => err);
+    assert.match(e.message, /没有写完（已写 \d+ 字）/);
+    assert.match(e.message, /写得慢/);
+    assert.ok(!/连不上/.test(e.message), e.message);
+  });
+  test("long tasks get at least 8 minutes; a call can set its own limit", () => {
+    assert.equal(load().t.LONG_TASK_MS(), 900000);
+    assert.equal(load({ prefs: { cliTimeoutSec: 1200 } }).t.LONG_TASK_MS(), 1200000);
+    assert.equal(load().t.cliTimeoutMs({ timeoutMs: 5 }), 5);
+    assert.equal(load({ prefs: { cliTimeoutSec: 60 } }).t.cliTimeoutMs(), 60000);
+  });
   test("images go in as local image inputs", async () => {
     let params = null;
     const fake = fakeCodex({ reply: (u, p) => { params = p; return "ok"; } });

@@ -403,4 +403,9 @@ var VERSO_EN = {
   "翻译标题和摘要": "Translate title & abstract",
   "提取术语": "Extract terms",
   "翻译全部高亮": "Translate highlights",
+  // ---- long tasks
+  "模型在 {0} 秒内没有写完（已写 {1} 字）": "the model did not finish within {0} s ({1} characters written)",
+  "模型已经在写，只是写得慢（网络或服务端较慢）。可以稍后重试，换用 DeepSeek / Claude，或在设置 →「引擎」里调大「单次超时」。": "The model was writing, just slowly (slow network or service). Try again later, switch to DeepSeek / Claude, or raise “Timeout per call” under Settings → Engines.",
+  "{0} 正在写… 已写 {1} 字": "{0} writing… {1} characters so far",
+  "{0} 挑选术语… 已写 {1} 字": "{0} picking terms… {1} characters so far",
 };

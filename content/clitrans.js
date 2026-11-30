@@ -243,7 +243,7 @@ function createCLITrans(env) {
     throw new Error("Gemini 没有返回内容" + (why ? "（" + why + "）" : ""));
   }
   let geminiActive = 0;
-  async function callGeminiAPI(system, user, images) {
+  async function callGeminiAPI(system, user, images, opts) {
     const key = secret("geminiApiKey");
     const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
       encodeURIComponent(geminiModel()) + ":generateContent";
@@ -262,7 +262,7 @@ function createCLITrans(env) {
           x = await Zotero.HTTP.request("POST", url, {
             body: JSON.stringify(body),
             headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-            responseType: "json", timeout: 120000,
+            responseType: "json", timeout: (opts && opts.timeoutMs) || 120000,
           });
         } catch (e) {
           lastErr = e;
@@ -311,7 +311,7 @@ function createCLITrans(env) {
     return "DeepSeek 调用失败" + (status ? "（" + status + "）" : "") + "：" + (why || "") + (detail ? (why ? " · " : "") + String(detail).slice(0, 200) : "");
   }
   let deepseekActive = 0;
-  async function callDeepSeek(system, user, images) {
+  async function callDeepSeek(system, user, images, opts) {
     const key = secret("deepseekApiKey");
     if (!key) throw new Error("DeepSeek 未配置：请在 Zotero 设置 → Verso 里填写 DeepSeek API Key（在 platform.deepseek.com 申请）");
     const b64 = [];
@@ -327,7 +327,7 @@ function createCLITrans(env) {
           x = await Zotero.HTTP.request("POST", deepseekBase() + "/chat/completions", {
             body: JSON.stringify(body),
             headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-            responseType: "json", timeout: 180000, errorDelayIntervals: [], errorDelayMax: 0,
+            responseType: "json", timeout: (opts && opts.timeoutMs) || 180000, errorDelayIntervals: [], errorDelayMax: 0,
           });
         } catch (e) {
           lastErr = e;
@@ -385,7 +385,7 @@ function createCLITrans(env) {
     return tr("{0} 调用失败", name) + (status ? "（" + status + "）" : "") + "：" + (why ? tr(why) : "") + (detail ? (why ? " · " : "") + String(detail).slice(0, 200) : "");
   }
   let openaiActive = 0;
-  async function callOpenAI(system, user, images) {
+  async function callOpenAI(system, user, images, opts) {
     const base = openaiBase(), model = openaiModel(), name = openaiLabel();
     if (!base || !model) throw new Error(tr("自定义模型未配置：请在 Zotero 设置 → Verso →「引擎」里填写接口地址和模型名"));
     const key = secret("openaiApiKey");
@@ -403,7 +403,7 @@ function createCLITrans(env) {
         let x;
         try {
           x = await Zotero.HTTP.request("POST", base + "/chat/completions", {
-            body: JSON.stringify(body), headers, responseType: "json", timeout: 180000, errorDelayIntervals: [], errorDelayMax: 0,
+            body: JSON.stringify(body), headers, responseType: "json", timeout: (opts && opts.timeoutMs) || 180000, errorDelayIntervals: [], errorDelayMax: 0,
           });
         } catch (e) {
           lastErr = e;
@@ -472,14 +472,14 @@ function createCLITrans(env) {
     a.push("-p", "Follow the instructions above exactly and output only the result.");
     return a;
   }
-  async function callGeminiCLI(system, user) {
+  async function callGeminiCLI(system, user, opts) {
     const bin = resolveTool("gemini");
     if (!bin) throw new Error("Gemini 未配置：请登录 Antigravity（自带 agy 命令行），或在设置里填写 Gemini API Key");
     return withCliSlot(async () => {
       const stdin = (system ? system + "\n\n----- INPUT -----\n" : "") + user + "\n";
       const r = await runWithFlagFallback(
         bin, (d) => buildGeminiArgs(d), ["-o"],
-        { stdin, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+        { stdin, workdir: tmpDir(), timeoutMs: (opts && opts.timeoutMs) || (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
       );
       if (r.exitCode !== 0) throw new Error("Gemini CLI 调用失败：" + errText(r) + await netHint(r.stderr + r.stdout + errText(r), "Gemini（Google）"));
       return r.stdout.trim();
@@ -495,7 +495,7 @@ function createCLITrans(env) {
     a.push("--print-timeout", t + "s");
     return a;
   }
-  async function callAgy(system, user, images) {
+  async function callAgy(system, user, images, opts) {
     const bin = resolveTool("agy");
     if (!bin) throw new Error("找不到 Antigravity CLI（agy）");
     return withCliSlot(async () => {
@@ -523,7 +523,7 @@ function createCLITrans(env) {
       const args = buildAgyArgs(prompt);
       for (const d of dirs) args.push("--add-dir", d);
       const r = await runProcess(bin, args, {
-        workdir: tmpDir(), timeoutMs: ((Number(pref("cliTimeoutSec")) || 180) + 15) * 1000, proxy: true,
+        workdir: tmpDir(), timeoutMs: (opts && opts.timeoutMs) || ((Number(pref("cliTimeoutSec")) || 180) + 15) * 1000, proxy: true,
       });
       if (promptFile) { try { await IOUtils.remove(promptFile); } catch (e) {} }
       const out = String(r.stdout || "").trim();
@@ -538,12 +538,12 @@ function createCLITrans(env) {
     if (resolveTool("gemini")) return "cli";
     return null;
   }
-  function callGemini(system, user, images) {
+  function callGemini(system, user, images, opts) {
     const ch = geminiChannel();
-    if (ch === "api") return callGeminiAPI(system, user, images);
-    if (ch === "agy") return callAgy(system, user, images);
+    if (ch === "api") return callGeminiAPI(system, user, images, opts);
+    if (ch === "agy") return callAgy(system, user, images, opts);
     if (images && images.length) throw new Error("Gemini CLI 渠道不支持看图，请改用 Antigravity（agy）或 API Key");
-    return callGeminiCLI(system, user);
+    return callGeminiCLI(system, user, opts);
   }
   /** PNG bytes → base64 (for Claude / Gemini image input). */
   async function fileBase64(path) {
@@ -1047,6 +1047,9 @@ function createCLITrans(env) {
   }
   /** One question to the warm app-server. Errors before the turn started carry `beforeTurn`. */
   async function codexTurn(system, user, images, { onDelta, timeoutMs } = {}) {
+    let written = 0; // characters the model has written so far: a timeout then means "too slow", not "unreachable"
+    const listen = onDelta;
+    onDelta = (s) => { written = s.length; if (listen) listen(s); };
     let srv, tid = null, started = false, timer = null;
     try {
       srv = await codexServer();
@@ -1073,7 +1076,11 @@ function createCLITrans(env) {
       const limit = new Promise((_, fail) => {
         timer = env.setTimeout(() => {
           srv.rpc.request("turn/interrupt", { threadId: tid, turnId }, 10000).catch(() => {});
-          fail(new Error("超时被终止（" + Math.round((timeoutMs || 180000) / 1000) + " 秒）"));
+          const e = new Error(written
+            ? tr("模型在 {0} 秒内没有写完（已写 {1} 字）", Math.round((timeoutMs || 180000) / 1000), written)
+            : "超时被终止（" + Math.round((timeoutMs || 180000) / 1000) + " 秒）");
+          e.slow = !!written;
+          fail(e);
         }, timeoutMs || 180000);
       });
       return await Promise.race([result, limit]);
@@ -1088,16 +1095,22 @@ function createCLITrans(env) {
     }
   }
 
-  async function callCodex(system, user, images, { onDelta } = {}) {
+  /** Timeout of one CLI call: the caller's (long tasks such as a summary), else the "单次超时" setting. */
+  function cliTimeoutMs(opts) { return (opts && opts.timeoutMs) || (Number(pref("cliTimeoutSec")) || 180) * 1000; }
+  function slowHint() {
+    return "\n\n" + tr("模型已经在写，只是写得慢（网络或服务端较慢）。可以稍后重试，换用 DeepSeek / Claude，或在设置 →「引擎」里调大「单次超时」。");
+  }
+  async function callCodex(system, user, images, opts = {}) {
+    const { onDelta } = opts || {};
     const codex = resolveTool("codex");
     if (!codex) throw new Error("找不到 Codex CLI，请在设置中填写路径");
-    const timeoutMs = (Number(pref("cliTimeoutSec")) || 180) * 1000;
+    const timeoutMs = cliTimeoutMs(opts);
     if (pref("codexAppServer") !== false && codexSrvFailures < 2) {
       try {
         return await withCliSlot(() => codexTurn(system, user, images, { onDelta, timeoutMs }));
       } catch (e) {
         const msg = String((e && e.message) || e);
-        if (!e.beforeTurn) throw new Error("Codex 调用失败：" + msg + await netHint(msg, "Codex（OpenAI）"));
+        if (!e.beforeTurn) throw new Error("Codex 调用失败：" + msg + (e.slow ? slowHint() : await netHint(msg, "Codex（OpenAI）")));
         codexSrvFailures++;
         LOG("Codex app-server not usable, using codex exec:", msg);
       }
@@ -1113,7 +1126,7 @@ function createCLITrans(env) {
         r = await runWithFlagFallback(
           codex, (d) => buildCodexArgs(outFile, work, d, insFile, null, images),
           ["--ephemeral", "--color", "--ignore-user-config"],
-          { stdin: user, workdir: work, timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+          { stdin: user, workdir: work, timeoutMs: cliTimeoutMs(opts), proxy: true },
         );
       } finally { try { await IOUtils.remove(insFile); } catch (e) {} }
       let text = "";
@@ -1173,7 +1186,8 @@ function createCLITrans(env) {
     };
   }
   const CLAUDE_OPTIONAL = ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands", "--include-partial-messages"];
-  async function callClaude(system, user, { onDelta } = {}) {
+  async function callClaude(system, user, opts = {}) {
+    const { onDelta } = opts || {};
     const claude = resolveTool("claude");
     if (!claude) throw new Error("找不到 Claude Code CLI，请在设置中填写路径");
     if (onDelta && pref("claudeStream") !== false) {
@@ -1188,7 +1202,7 @@ function createCLITrans(env) {
             return a;
           },
           CLAUDE_OPTIONAL,
-          { stdin: user, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true, onOutput: (s) => parser.feed(s) },
+          { stdin: user, workdir: tmpDir(), timeoutMs: cliTimeoutMs(opts), proxy: true, onOutput: (s) => parser.feed(s) },
         );
         parser.feed("\n");
         const res = parser.result;
@@ -1201,7 +1215,7 @@ function createCLITrans(env) {
       const r = await runWithFlagFallback(
         claude, (d) => buildClaudeArgs(system, d),
         ["--tools", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "--disable-slash-commands"],
-        { stdin: user, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+        { stdin: user, workdir: tmpDir(), timeoutMs: cliTimeoutMs(opts), proxy: true },
       );
       if (r.exitCode !== 0) throw new Error("Claude Code 调用失败：" + errText(r) + await netHint(r.stderr + r.stdout + errText(r), "Claude Code（Anthropic）"));
       return r.stdout.trim();
@@ -1278,9 +1292,9 @@ function createCLITrans(env) {
   async function callLLM(engine, system, user, opts) {
     if (engine === "codex") return callCodex(system, user, null, opts);
     if (engine === "claude") return callClaude(system, user, opts);
-    if (engine === "gemini") return callGemini(system, user);
-    if (engine === "deepseek") return callDeepSeek(system, user);
-    if (engine === "openai") return callOpenAI(system, user);
+    if (engine === "gemini") return callGemini(system, user, null, opts);
+    if (engine === "deepseek") return callDeepSeek(system, user, null, opts);
+    if (engine === "openai") return callOpenAI(system, user, null, opts);
     throw new Error("未知引擎：" + engine);
   }
 
@@ -1980,6 +1994,9 @@ function createCLITrans(env) {
 
 
   // ------------------------------------------------ one-click summary: a structured reading note
+  /** Time limit for whole-paper tasks (summary, terms): at least 15 minutes, or the "单次超时" setting if longer.
+   *  A slow day for Codex took 7 minutes for one summary of a 36-page review. */
+  function LONG_TASK_MS() { return Math.max(900, Number(pref("cliTimeoutSec")) || 180) * 1000; }
   /** Pure */
   function summaryPrompt(langName) {
     const lang = langName || "简体中文";
@@ -2053,12 +2070,16 @@ function createCLITrans(env) {
     pw.show();
     const t0 = Date.now();
     try {
-      const text = clipPaperText(await paperFullText(att));
+      const text = clipPaperText(await paperFullText(att), 50000);
       if (text.length < 300) throw new Error(tr("没能读到这篇 PDF 的文字（可能是扫描件）"));
       line.setText(tr("{0} 生成摘要…（全文 {1} 字）", engineLabel(engine), text.length));
       const abstract = parent ? parent.getField("abstractNote") : "";
       const user = "Title: " + title + (abstract ? "\n\nAbstract:\n" + abstract : "") + "\n\nFull text (extracted from the PDF, may be imperfect):\n" + text;
-      const md = String(await callLLM(engine, summaryPrompt(pref("targetLangName") || "简体中文"), user)).trim();
+      // a whole paper takes a while: a longer limit than one translation, and the progress as it is written
+      const md = String(await callLLM(engine, summaryPrompt(pref("targetLangName") || "简体中文"), user, {
+        timeoutMs: LONG_TASK_MS(),
+        onDelta: (s) => line.setText(tr("{0} 正在写… 已写 {1} 字", engineLabel(engine), s.length)),
+      })).trim();
       const note = new Zotero.Item("note");
       note.libraryID = att.libraryID;
       if (parent) note.parentID = parent.id;
@@ -3888,7 +3909,10 @@ function createCLITrans(env) {
       const text = clipPaperText(await paperFullText(att), 40000);
       if (text.length < 300) throw new Error(tr("没能读到这篇 PDF 的文字（可能是扫描件）"));
       line.setText(tr("{0} 挑选术语…", engineLabel(engine)));
-      pairs = parseTermList(await callLLM(engine, termPrompt(pref("targetLangName") || "简体中文"), "Title: " + title + "\n\n" + text));
+      pairs = parseTermList(await callLLM(engine, termPrompt(pref("targetLangName") || "简体中文"), "Title: " + title + "\n\n" + text, {
+        timeoutMs: LONG_TASK_MS(),
+        onDelta: (s) => line.setText(tr("{0} 挑选术语… 已写 {1} 字", engineLabel(engine), s.length)),
+      }));
     } catch (e) { line.setError(); pw.startCloseTimer(6000); throw e; }
     const merged = mergeGlossary(pref("glossary") || "", pairs, tr("来自《{0}》", title.slice(0, 60)));
     line.setProgress(100);
@@ -4274,7 +4298,7 @@ function createCLITrans(env) {
       splitMessages, pickEngineFromModel, handleChatRequest, handleTranslateRequest, handleMcpRequest,
       parseBatchResult, batchSystemPrompt, parseVisionResult, visionPrompt, translateSegment, runBatch, mcpDispatch, pdf2zhArgs,
       noteBlockHTML, cmdUnsafeArg, memoKey, memo, paraVisionPrompt, qaNoteBlockHTML, splitMath, looksMathy, renderAnswer, katex, buildQAPrompt, qaSystemPrompt, pageTextOf, qaEngine, runWithFlagFallback, decodeOutput, buildDeepSeekBody, parseDeepSeekResponse, deepseekErrorText, proxyEnvFromInfo, aiProxyEnv, netHint, isProxyFailure, friendlyError, cmpVersion, latestUpdate, fetchUpdateManifest, UPDATE_SOURCES, headerValue, formatProgress, fmtDuration,
-      parseModelList, isVersoNoteTitle, paneItem, isSingleWord, parseDictionary, lookupWord, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
+      parseModelList, cliTimeoutMs, LONG_TASK_MS, isVersoNoteTitle, paneItem, isSingleWord, parseDictionary, lookupWord, cardFontSize, prefersDark, claudeStreamParser, callClaude, docSlot, docSlotDone, docQueueLength: () => docQueue.length, titleFromExtra, extraWithTitle, translateItemMetadata, termPrompt, parseTermList, mergeGlossary, summaryPrompt, markdownToNoteHTML, clipPaperText, annotationNeedsTranslation, fillAnnotation, redact, log: LOG, recentErrors: () => recentErrors.slice(), buildChatBody, parseOpenAIResponse, openaiErrorText, isLocalURL, callOpenAI, openaiLabel, codexMcpServerNames, createRpc, codexTurnTracker, codexTurn, callCodex, secret, setSecret, migrateSecrets, normalizePlaceholders, placeholdersIntact, isFormulaDense, isReferenceLike, isFragment, segmentGuard,
       findParagraph, paragraphContinuation, joinParagraphParts, isTranslationTitle, engineFromTitle, docStats, docLayout,
       attached: () => [...attachedWins.keys()].map((w) => { try { return w.location.href.slice(0, 80); } catch (e) { return "?"; } }),
       isAttached: (w) => attachedWins.has(w),

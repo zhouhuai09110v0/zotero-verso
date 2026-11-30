@@ -58,7 +58,7 @@ export function fakeLogins({ broken = false } = {}) {
 
 /** A stand-in for `codex app-server` on Subprocess: answers the JSON-RPC calls Verso makes and streams
  *  `reply(text)` back in pieces. `script` can override what happens per spawn / per turn. */
-export function fakeCodex({ reply = (u) => "译文：" + u, failTurn = null, unknownFlag = null, exitAtStart = false } = {}) {
+export function fakeCodex({ reply = (u) => "译文：" + u, failTurn = null, unknownFlag = null, exitAtStart = false, stall = false } = {}) {
   const log = { spawns: [], requests: [], unsubscribed: [], interrupted: [] };
   const Subprocess = {
     call: async ({ arguments: args }) => {
@@ -103,6 +103,7 @@ export function fakeCodex({ reply = (u) => "译文：" + u, failTurn = null, unk
                   }
                   const full = reply(text, m.params);
                   for (let k = 0; k < full.length; k += 3) emit({ method: "item/agentMessage/delta", params: { threadId: tid, turnId: "x", itemId: "msg1", delta: full.slice(k, k + 3) } });
+                  if (stall) return; // writes part of the answer, then never finishes
                   emit({ method: "item/completed", params: { threadId: tid, item: { type: "agentMessage", id: "msg1", text: full } } });
                   emit({ method: "turn/completed", params: { threadId: tid, turn: { id: "x", status: "completed", items: [] } } });
                 }, 5);

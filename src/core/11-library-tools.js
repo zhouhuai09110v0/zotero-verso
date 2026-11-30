@@ -128,7 +128,10 @@
       const text = clipPaperText(await paperFullText(att), 40000);
       if (text.length < 300) throw new Error(tr("没能读到这篇 PDF 的文字（可能是扫描件）"));
       line.setText(tr("{0} 挑选术语…", engineLabel(engine)));
-      pairs = parseTermList(await callLLM(engine, termPrompt(pref("targetLangName") || "简体中文"), "Title: " + title + "\n\n" + text));
+      pairs = parseTermList(await callLLM(engine, termPrompt(pref("targetLangName") || "简体中文"), "Title: " + title + "\n\n" + text, {
+        timeoutMs: LONG_TASK_MS(),
+        onDelta: (s) => line.setText(tr("{0} 挑选术语… 已写 {1} 字", engineLabel(engine), s.length)),
+      }));
     } catch (e) { line.setError(); pw.startCloseTimer(6000); throw e; }
     const merged = mergeGlossary(pref("glossary") || "", pairs, tr("来自《{0}》", title.slice(0, 60)));
     line.setProgress(100);

@@ -63,7 +63,7 @@
     throw new Error("Gemini 没有返回内容" + (why ? "（" + why + "）" : ""));
   }
   let geminiActive = 0;
-  async function callGeminiAPI(system, user, images) {
+  async function callGeminiAPI(system, user, images, opts) {
     const key = secret("geminiApiKey");
     const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
       encodeURIComponent(geminiModel()) + ":generateContent";
@@ -82,7 +82,7 @@
           x = await Zotero.HTTP.request("POST", url, {
             body: JSON.stringify(body),
             headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-            responseType: "json", timeout: 120000,
+            responseType: "json", timeout: (opts && opts.timeoutMs) || 120000,
           });
         } catch (e) {
           lastErr = e;
@@ -131,7 +131,7 @@
     return "DeepSeek 调用失败" + (status ? "（" + status + "）" : "") + "：" + (why || "") + (detail ? (why ? " · " : "") + String(detail).slice(0, 200) : "");
   }
   let deepseekActive = 0;
-  async function callDeepSeek(system, user, images) {
+  async function callDeepSeek(system, user, images, opts) {
     const key = secret("deepseekApiKey");
     if (!key) throw new Error("DeepSeek 未配置：请在 Zotero 设置 → Verso 里填写 DeepSeek API Key（在 platform.deepseek.com 申请）");
     const b64 = [];
@@ -147,7 +147,7 @@
           x = await Zotero.HTTP.request("POST", deepseekBase() + "/chat/completions", {
             body: JSON.stringify(body),
             headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-            responseType: "json", timeout: 180000, errorDelayIntervals: [], errorDelayMax: 0,
+            responseType: "json", timeout: (opts && opts.timeoutMs) || 180000, errorDelayIntervals: [], errorDelayMax: 0,
           });
         } catch (e) {
           lastErr = e;
@@ -205,7 +205,7 @@
     return tr("{0} 调用失败", name) + (status ? "（" + status + "）" : "") + "：" + (why ? tr(why) : "") + (detail ? (why ? " · " : "") + String(detail).slice(0, 200) : "");
   }
   let openaiActive = 0;
-  async function callOpenAI(system, user, images) {
+  async function callOpenAI(system, user, images, opts) {
     const base = openaiBase(), model = openaiModel(), name = openaiLabel();
     if (!base || !model) throw new Error(tr("自定义模型未配置：请在 Zotero 设置 → Verso →「引擎」里填写接口地址和模型名"));
     const key = secret("openaiApiKey");
@@ -223,7 +223,7 @@
         let x;
         try {
           x = await Zotero.HTTP.request("POST", base + "/chat/completions", {
-            body: JSON.stringify(body), headers, responseType: "json", timeout: 180000, errorDelayIntervals: [], errorDelayMax: 0,
+            body: JSON.stringify(body), headers, responseType: "json", timeout: (opts && opts.timeoutMs) || 180000, errorDelayIntervals: [], errorDelayMax: 0,
           });
         } catch (e) {
           lastErr = e;
@@ -292,14 +292,14 @@
     a.push("-p", "Follow the instructions above exactly and output only the result.");
     return a;
   }
-  async function callGeminiCLI(system, user) {
+  async function callGeminiCLI(system, user, opts) {
     const bin = resolveTool("gemini");
     if (!bin) throw new Error("Gemini 未配置：请登录 Antigravity（自带 agy 命令行），或在设置里填写 Gemini API Key");
     return withCliSlot(async () => {
       const stdin = (system ? system + "\n\n----- INPUT -----\n" : "") + user + "\n";
       const r = await runWithFlagFallback(
         bin, (d) => buildGeminiArgs(d), ["-o"],
-        { stdin, workdir: tmpDir(), timeoutMs: (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
+        { stdin, workdir: tmpDir(), timeoutMs: (opts && opts.timeoutMs) || (Number(pref("cliTimeoutSec")) || 180) * 1000, proxy: true },
       );
       if (r.exitCode !== 0) throw new Error("Gemini CLI 调用失败：" + errText(r) + await netHint(r.stderr + r.stdout + errText(r), "Gemini（Google）"));
       return r.stdout.trim();
@@ -315,7 +315,7 @@
     a.push("--print-timeout", t + "s");
     return a;
   }
-  async function callAgy(system, user, images) {
+  async function callAgy(system, user, images, opts) {
     const bin = resolveTool("agy");
     if (!bin) throw new Error("找不到 Antigravity CLI（agy）");
     return withCliSlot(async () => {
@@ -343,7 +343,7 @@
       const args = buildAgyArgs(prompt);
       for (const d of dirs) args.push("--add-dir", d);
       const r = await runProcess(bin, args, {
-        workdir: tmpDir(), timeoutMs: ((Number(pref("cliTimeoutSec")) || 180) + 15) * 1000, proxy: true,
+        workdir: tmpDir(), timeoutMs: (opts && opts.timeoutMs) || ((Number(pref("cliTimeoutSec")) || 180) + 15) * 1000, proxy: true,
       });
       if (promptFile) { try { await IOUtils.remove(promptFile); } catch (e) {} }
       const out = String(r.stdout || "").trim();
@@ -358,12 +358,12 @@
     if (resolveTool("gemini")) return "cli";
     return null;
   }
-  function callGemini(system, user, images) {
+  function callGemini(system, user, images, opts) {
     const ch = geminiChannel();
-    if (ch === "api") return callGeminiAPI(system, user, images);
-    if (ch === "agy") return callAgy(system, user, images);
+    if (ch === "api") return callGeminiAPI(system, user, images, opts);
+    if (ch === "agy") return callAgy(system, user, images, opts);
     if (images && images.length) throw new Error("Gemini CLI 渠道不支持看图，请改用 Antigravity（agy）或 API Key");
-    return callGeminiCLI(system, user);
+    return callGeminiCLI(system, user, opts);
   }
   /** PNG bytes → base64 (for Claude / Gemini image input). */
   async function fileBase64(path) {
