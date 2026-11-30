@@ -772,3 +772,13 @@ describe("word lookup and card style", () => {
     assert.equal(load({ prefs: { cardFontSize: "s" } }).t.cardFontSize(), 13);
   });
 });
+
+describe("first-run guide", () => {
+  test("lists every engine and whether this computer can use it", () => {
+    const list = plain(load().t.detectEngines ? load().t.detectEngines() : load().mod.detectEngines());
+    assert.deepEqual(list.map((e) => e.engine), ["google", "codex", "claude", "gemini", "deepseek", "openai"]);
+    assert.equal(list[0].ok, true);
+    assert.equal(list.find((e) => e.engine === "deepseek").ok, false);
+    assert.equal(load({ prefs: { deepseekApiKey: "sk-x" } }).mod.detectEngines().find((e) => e.engine === "deepseek").ok, true);
+  });
+});

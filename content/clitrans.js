@@ -4067,6 +4067,19 @@ function createCLITrans(env) {
     return redact(lines.join("\n"), homeDir());
   }
 
+  // ---- first-run guide: which engines are ready on this computer
+  function detectEngines() {
+    const ch = geminiChannel();
+    return [
+      { engine: "google", ok: true, hint: tr("免费，无需配置") },
+      { engine: "codex", ok: !!resolveTool("codex"), hint: tr("需要本机已登录的 Codex CLI（ChatGPT 订阅）") },
+      { engine: "claude", ok: !!resolveTool("claude"), hint: tr("需要本机已登录的 Claude Code") },
+      { engine: "gemini", ok: !!ch, hint: tr("需要 Antigravity 或 Gemini API Key") },
+      { engine: "deepseek", ok: !!secret("deepseekApiKey"), hint: tr("需要在「引擎」页填写 DeepSeek API Key") },
+      { engine: "openai", ok: openaiConfigured(), hint: tr("需要在「引擎」页配置自定义模型") },
+    ].map((e) => Object.assign(e, { label: ENGINES[e.engine].label }));
+  }
+
   // ------------------------------------------------------------ test helper
   async function selfTest(engine) {
     const t0 = Date.now();
@@ -4099,7 +4112,7 @@ function createCLITrans(env) {
     checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, stopCodexServer: () => stopCodexServer(), version: env.version,
     getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree, diagnostics,
     summarizePaper, translateAllAnnotations, startAnnotationTranslation, stopAnnotationTranslation,
-    translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn,
+    translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn, detectEngines,
     resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels,
     // exported for tests
     _t: {

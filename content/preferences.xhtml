@@ -30,6 +30,17 @@
     </tabs>
     <tabpanels>
       <tabpanel orient="vertical">
+      <groupbox id="clitrans-welcome" hidden="true">
+        <label><html:h2>欢迎使用 Verso 👋</html:h2></label>
+        <html:div class="hint" style="margin-left:0">三步开始：① 选一个默认引擎（下面列出这台电脑上能用的）；② 点「试翻一句」确认可用；③ 打开任意 PDF，选中文字即可翻译，按住 Alt（macOS：⌥ Option）点击段落翻译整段。</html:div>
+        <html:div id="clitrans-welcome-engines" class="row"></html:div>
+        <html:div class="row">
+          <button id="clitrans-welcome-test" label="试翻一句"/>
+          <button id="clitrans-welcome-done" label="完成，不再显示"/>
+        </html:div>
+        <html:pre id="clitrans-welcome-out" hidden="true"></html:pre>
+      </groupbox>
+
       <groupbox>
         <label><html:h2>版本与更新</html:h2></label>
         <html:div class="row">

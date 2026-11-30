@@ -16,6 +16,9 @@ async function startup({ id, version, rootURI }) {
   CLITrans = scope.createCLITrans({ Zotero, Subprocess, setTimeout, clearTimeout, Services, rootURI, pluginID: id, version, i18n: scope.VERSO_EN });
   Zotero.CLITrans = CLITrans;
 
+  // a fresh install has no bridge token yet: show the welcome guide once; earlier users never see it
+  const freshInstall = !Zotero.Prefs.get("clitrans.bridgeToken");
+  if (!freshInstall && !Zotero.Prefs.get("clitrans.welcomeDone")) Zotero.Prefs.set("clitrans.welcomeDone", true);
   CLITrans.ensureTokens();
   CLITrans.migrateSecrets().catch((e) => Zotero.logError(e));
   try { CLITrans.registerEndpoints(); } catch (e) { log("endpoint register failed: " + e); }
@@ -38,6 +41,10 @@ async function startup({ id, version, rootURI }) {
     label: "Verso",
     image: rootURI + "content/icons/icon96.png",
   });
+  if (freshInstall) {
+    Zotero.Prefs.set("clitrans.prefsTab", 0);
+    setTimeout(() => { try { Zotero.Utilities.Internal.openPreferences(prefPaneID); } catch (e) { log("welcome: " + e); } }, 1500);
+  }
 
   for (const win of Zotero.getMainWindows()) addToWindow(win);
   try { CLITrans.startAnnotationTranslation(); } catch (e) { log("annotation observer failed: " + e); }

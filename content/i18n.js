@@ -376,4 +376,17 @@ var VERSO_EN = {
   "标准": "Normal",
   "大": "Large",
   "特大": "Extra large",
+  // ---- first-run guide
+  "欢迎使用 Verso 👋": "Welcome to Verso 👋",
+  "三步开始：① 选一个默认引擎（下面列出这台电脑上能用的）；② 点「试翻一句」确认可用；③ 打开任意 PDF，选中文字即可翻译，按住 Alt（macOS：⌥ Option）点击段落翻译整段。": "Three steps: ① pick a default engine (the ones this computer can use are listed below); ② click “Try a sentence” to check it works; ③ open any PDF — select text to translate it, or hold Alt (macOS: ⌥ Option) and click a paragraph.",
+  "试翻一句": "Try a sentence",
+  "完成，不再显示": "Done, don't show again",
+  "设为默认引擎": "Make this the default engine",
+  "还不能用的引擎（以后也可以在「引擎」页配置）：": "Engines not ready yet (you can set them up later on the Engines tab):",
+  "免费，无需配置": "free, nothing to set up",
+  "需要本机已登录的 Codex CLI（ChatGPT 订阅）": "needs the Codex CLI signed in on this computer (ChatGPT subscription)",
+  "需要本机已登录的 Claude Code": "needs Claude Code signed in on this computer",
+  "需要 Antigravity 或 Gemini API Key": "needs Antigravity or a Gemini API key",
+  "需要在「引擎」页填写 DeepSeek API Key": "needs a DeepSeek API key on the Engines tab",
+  "需要在「引擎」页配置自定义模型": "needs a custom model set up on the Engines tab",
 };

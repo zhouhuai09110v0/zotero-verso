@@ -61,3 +61,4 @@ pref("extensions.zotero.clitrans.claudeStream", true);
 pref("extensions.zotero.clitrans.docParallel", 1);
 pref("extensions.zotero.clitrans.wordLookup", true);
 pref("extensions.zotero.clitrans.cardFontSize", "m");
+pref("extensions.zotero.clitrans.welcomeDone", false);

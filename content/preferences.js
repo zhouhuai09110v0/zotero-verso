@@ -15,6 +15,41 @@
     const tr = api.tr || ((s) => s);
     try { api.localizeTree && api.localizeTree(document.getElementById("clitrans-prefs")); } catch (e) { Zotero.logError(e); }
 
+    // ---- first-run guide: pick a default engine among the ones this computer has, try one sentence
+    const welcome = document.getElementById("clitrans-welcome");
+    if (welcome && Zotero.Prefs.get("clitrans.welcomeDone") !== true && api.detectEngines) {
+      welcome.hidden = false;
+      const box = document.getElementById("clitrans-welcome-engines");
+      const wout = document.getElementById("clitrans-welcome-out");
+      const engines = api.detectEngines();
+      const paintDefault = () => {
+        const cur = Zotero.Prefs.get("clitrans.defaultEngine") || "google";
+        for (const b of box.querySelectorAll("button")) b.setAttribute("label", (b.dataset.engine === cur ? "✓ " : "") + b.dataset.label);
+      };
+      for (const e of engines) {
+        const b = document.createXULElement("button");
+        b.dataset.engine = e.engine;
+        b.dataset.label = e.label + (e.ok ? "" : " ✗");
+        b.setAttribute("tooltiptext", e.ok ? tr("设为默认引擎") : e.hint);
+        b.disabled = !e.ok;
+        b.addEventListener("command", () => { Zotero.Prefs.set("clitrans.defaultEngine", e.engine); paintDefault(); });
+        box.appendChild(b);
+      }
+      paintDefault();
+      const notReady = engines.filter((e) => !e.ok).map((e) => "· " + e.label + "：" + e.hint);
+      if (notReady.length) { wout.hidden = false; wout.textContent = tr("还不能用的引擎（以后也可以在「引擎」页配置）：") + "\n" + notReady.join("\n"); }
+      document.getElementById("clitrans-welcome-test").addEventListener("command", async () => {
+        const eng = Zotero.Prefs.get("clitrans.defaultEngine") || "google";
+        wout.hidden = false;
+        wout.textContent = tr("{0} 测试中…", api.ENGINES[eng].label);
+        try { wout.textContent = await api.selfTest(eng); } catch (e) { wout.textContent = "⚠️ " + ((e && e.message) || e); }
+      });
+      document.getElementById("clitrans-welcome-done").addEventListener("command", () => {
+        Zotero.Prefs.set("clitrans.welcomeDone", true);
+        welcome.hidden = true;
+      });
+    }
+
     // ---- tabs: reopen on the tab used last
     const tabbox = document.getElementById("clitrans-tabbox");
     try {

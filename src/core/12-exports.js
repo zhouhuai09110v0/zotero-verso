@@ -30,7 +30,7 @@
     checkForUpdate, installUpdate, startUpdateTimer, stopUpdateTimer, stopCodexServer: () => stopCodexServer(), version: env.version,
     getSecret: secret, setSecret, migrateSecrets, listApiModels, tr, uiLang, localizeTree, diagnostics,
     summarizePaper, translateAllAnnotations, startAnnotationTranslation, stopAnnotationTranslation,
-    translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn,
+    translateMetadata, suggestTerms, registerTitleColumn, unregisterTitleColumn, detectEngines,
     resolveTool, ENGINES, LAYOUTS, OPENAI_PRESETS, engineLabel, docLayout, listCodexModels,
     // exported for tests
     _t: {
