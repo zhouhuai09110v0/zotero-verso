@@ -14,10 +14,12 @@ sys.dont_write_bytecode = True
 
 try:
     import pymupdf  # noqa: F401
+    HAVE_PYMUPDF = True
 except ImportError:  # the helpers below never touch PyMuPDF; only the module-level alias needs a name
     stub = types.ModuleType("pymupdf")
     stub.Rect = type("Rect", (), {})
     sys.modules["pymupdf"] = stub
+    HAVE_PYMUPDF = False
 
 import interleave as il  # noqa: E402
 
@@ -68,7 +70,7 @@ class Text(unittest.TestCase):
 
 
 
-@unittest.skipIf(not hasattr(il.R, "__or__"), "needs PyMuPDF")
+@unittest.skipUnless(HAVE_PYMUPDF, "needs PyMuPDF")
 class Tables(unittest.TestCase):
     def line(self, text, x0, y0, h=8.0, w=None):
         return (text, il.R(x0, y0, x0 + (w or 4.2 * len(text)), y0 + h))
