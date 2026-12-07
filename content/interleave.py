@@ -935,6 +935,22 @@ def group_label_lines(lines, merge=True):
     return blocks
 
 
+def first_column_end(bands, hmed):
+    """x where a table's second column starts: on rows that print several cells side by side, the
+    usual left edge of the second cell (a piece right next to the first, like a subscript, is not a
+    cell). Indented sub-items and group headings ("Household appliance" / "  Electric kettle") all
+    lie to its left, so they count as first column."""
+    seconds = []
+    for b in bands:
+        its = sorted((r for _, r in b[2]), key=lambda r: r.x0)
+        nxt = next((r for r in its[1:] if r.x0 > its[0].x1 + 0.8 * hmed), None)
+        if nxt is not None:
+            seconds.append(nxt.x0)
+    if not seconds:
+        return min(r.x0 for b in bands for _, r in b[2]) + 1.5 * hmed
+    return statistics.median(seconds) - 0.5
+
+
 def table_rows(lines):
     """Table text → one entry per row: "cell | cell | cell". Rows are split at the larger vertical
     gaps (multi-line cells have small gaps inside a row); cells are columns of lines inside a row."""
@@ -952,32 +968,26 @@ def table_rows(lines):
             b[2].append((t, r))
         else:
             bands.append([r.y0, r.y1, [(t, r)], c])
-    # rows are anchored on the first column: a new row starts where its text starts after a gap
-    # clearly larger than the leading inside a (multi-line) cell
+    # rows are anchored on the first column: every line printed there starts a row, unless it is the
+    # wrapped second half of a label ("Laptop" / "computer"). Vertical gaps cannot tell rows apart:
+    # row pitch often equals the leading inside a wrapped cell, and subscripts (p_X, q_Y) make line
+    # boxes overlap, so gap-based splitting merged whole blocks of rows into one cell.
     x_first = min(r.x0 for _, r in lines)
-    first = sorted([r for _, r in lines if r.x0 < x_first + 1.5 * hmed], key=lambda r: r.y0)
-    starts = [first[0].y0] if first else []
-    if len(first) > 1:
-        gaps = [max(0.0, b.y0 - a.y1) for a, b in zip(first, first[1:])]
-        cut = None
-        # the header rule makes the first gap large in every table: judge rows on the body only
-        sg = sorted(gaps[1:] if len(gaps) > 2 else gaps)
-        best = 1.0
-        for a, b in zip(sg, sg[1:]):
-            ratio = (b + 0.3) / (a + 0.3)
-            if ratio > best and b > 0.25 * hmed:
-                best, cut = ratio, (a + b) / 2
-        if best < 1.6:
-            cut = -1.0  # every first-column line is its own row
-        starts += [b.y0 for k, (g, b) in enumerate(zip(gaps, first[1:])) if g > cut or (k == 0 and g > 0.6 * hmed)]
-    rows = [[] for _ in starts] or [[]]
+    col1_end = first_column_end(bands, hmed)
+    rows, prev = [], None  # prev: the last first-column line, (text, rect)
     for b in bands:
-        k = 0
-        for n, y in enumerate(starts):
-            if b[3] >= y - 0.3 * hmed:
-                k = n
-        rows[k].append(b)
-    rows = [r for r in rows if r]
+        firsts = sorted([(t, r) for t, r in b[2] if r.x0 < col1_end], key=lambda it: it[1].x0)
+        if firsts:
+            t, r = firsts[0]
+            wrapped = prev is not None and abs(r.x0 - prev[1].x0) < 1.5 * hmed and r.y0 - prev[1].y1 < 0.6 * hmed \
+                and re.search(r"[A-Za-z]{3,}", prev[0]) and not prev[0].rstrip().endswith((".", ":")) \
+                and (re.match(r"[a-z]{3,}\b", t) or re.search(r"(?:-|,|\b(?:and|or|of|the|for|in|to|&))$", prev[0].rstrip()))
+            if not rows or not wrapped:
+                rows.append([])
+            prev = firsts[0]
+        elif not rows:
+            rows.append([])
+        rows[-1].append(b)
     # a group heading ("Absorptive capability") sits alone on the row's first line: a row of its own
     split = []
     for row in rows:
@@ -1016,12 +1026,34 @@ def table_rows(lines):
     return out
 
 
+def is_table_words(text):
+    return bool(re.search(r"[A-Za-z][a-z]{2,}", text))
+
+
+def table_clip(page, rect):
+    """The table's box without the slivers of neighbouring lines the layout box cuts through (the
+    lower half of the caption "Table 1 Notation" above it, a footnote below)."""
+    r = R(rect)
+    for w in page.get_text("words", clip=R(rect) + (0, -30, 0, 30)):
+        if w[2] < rect.x0 or w[0] > rect.x1:
+            continue
+        y0, y1 = w[1], w[3]
+        c = (y0 + y1) / 2
+        if c < rect.y0 < y1:
+            r.y0 = max(r.y0, y1 + 0.3)
+        elif y0 < rect.y1 < c:
+            r.y1 = min(r.y1, y0 - 0.3)
+    return r if r.height > 0.5 * rect.height else R(rect)
+
+
 def table_cells(lines):
-    """Text cells of a table that need translating (numbers, single symbols stay as printed)."""
+    """Text cells of a table that need translating. Numbers, units and notation stay as printed:
+    a cell is translated only if it holds a real word ("Price", "and"), not just symbols with
+    subscripts ("pX, pY", "w*RR", "RR, RA, AA") or units ("500 ml", "2–4 L")."""
     cells = []
     for row in table_rows(lines):
         for text, rect, rects in row[3]:
-            if re.search(r"[A-Za-z]{2,}", text):
+            if is_table_words(text):
                 cells.append([text, rect, rects])
     return cells
 
@@ -1049,8 +1081,16 @@ def figure_copy_png(src, reg, items, dpi=230):
 
 def render_table_copy(src, pno, reg_rect, cells, results, ocr, dpi=230):
     """The table redrawn with every text cell replaced, in place, by its translation (PNG bytes,
-    width, height in pt). Vector tables: the English is removed from a page copy, so there are no
-    white patches; scanned tables: the cell is covered with the paper colour first."""
+    width, height in pt)."""
+    tmp, clip = table_page(src, pno, reg_rect, cells, results, ocr)
+    pix = tmp[0].get_pixmap(dpi=dpi, clip=clip, alpha=True)
+    return pix.tobytes("png"), clip.width, clip.height
+
+
+def table_page(src, pno, reg_rect, cells, results, ocr):
+    """A one-page copy of page `pno` whose table has every text cell replaced, in place, by its
+    translation, and the clip of the table on it. Vector tables: the English is removed from the
+    copy, so there are no white patches; scanned tables: the cell is covered with the paper colour."""
     tmp = pymupdf.open()
     tmp.insert_pdf(src, from_page=pno, to_page=pno)
     pg = tmp[0]
@@ -1097,9 +1137,7 @@ def render_table_copy(src, pno, reg_rect, cells, results, ocr, dpi=230):
         if ocr:
             pg.draw_rect(R(r) + (-1, -1, 1, 1), color=None, fill=(1, 1, 1), overlay=True)
         pg.show_pdf_page(R(r.x0, r.y0, r.x0 + bw, r.y0 + fh), cdoc, idx, clip=R(0, 0, bw, fh))
-    clip = R(reg_rect) + (-2, -2, 2, 2)
-    pix = pg.get_pixmap(dpi=dpi, clip=clip, alpha=True)
-    return pix.tobytes("png"), clip.width, clip.height
+    return tmp, table_clip(src[pno], R(reg_rect) + (-2, -2, 2, 2))
 
 
 GARBLED = re.compile(r"[\ufffd\ue000-\uf8ff]")
@@ -1539,9 +1577,10 @@ def display_inline(u, results):
 SLOT_IMAGES = {}  # slot id -> (png bytes, width pt, height pt)
 
 
-def slot_html(png, w, h, maxw):
-    """Reserve room for a large image (Story mis-sizes big inline images); stamped afterwards."""
-    sc = min(1.0, maxw / w)
+def slot_html(png, w, h, maxw, maxh=None):
+    """Reserve room for a large image (Story mis-sizes big inline images); stamped afterwards.
+    maxh: a page's height, so a tall table still fits on one page."""
+    sc = min(1.0, maxw / w, (maxh / h) if maxh else 1.0)
     sid = "slot%d" % len(SLOT_IMAGES)
     SLOT_IMAGES[sid] = (png, w * sc, h * sc)
     return "<p id='%s' style='height:%.1fpt;margin:0'>&#160;</p>" % (sid, h * sc)
@@ -1582,6 +1621,7 @@ def compose_pages(layout, src, pages, units, vinfo, results, body, out_path, tr)
     tags = {pno: [] for pno in pages}  # pno -> [(text, rect, k)] markers on the original page
     kept = translated = 0
     panel_w = lambda pno: src[pno].rect.width - 84
+    panel_h = lambda pno: src[pno].rect.height - 80 - 20  # the panel minus its "— 原文第 n 页 —" line
 
     def visual_piece(reg):
         """What the translation panel shows for a figure / table / displayed formula, so the reader
@@ -1589,12 +1629,12 @@ def compose_pages(layout, src, pages, units, vinfo, results, body, out_path, tr)
         info = vinfo.get(id(reg)) or {}
         if reg.label == "isolate_formula":
             png = crop_png(src, reg.pno, reg.rect, zoom=5)
-            return "<div style='margin:2pt 0 4pt 0'>%s</div>" % slot_html(png, reg.rect.width, reg.rect.height, panel_w(reg.pno))
+            return "<div style='margin:2pt 0 4pt 0'>%s</div>" % slot_html(png, reg.rect.width, reg.rect.height, panel_w(reg.pno), panel_h(reg.pno))
         labels = [b for b in info.get("labels", []) if results.get((b[0], "label"))
                   and re.sub(r"\s+", "", results[(b[0], "label")]) != re.sub(r"\s+", "", b[0])]
         if info.get("table") and labels:
             png, w_, h_ = render_table_copy(src, reg.pno, reg.rect, labels, results, bool(info.get("ocr")))
-            return "<div style='margin:2pt 0 5pt 0'>%s</div>" % slot_html(png, w_, h_, panel_w(reg.pno))
+            return "<div style='margin:2pt 0 5pt 0'>%s</div>" % slot_html(png, w_, h_, panel_w(reg.pno), panel_h(reg.pno))
         if reg.label in VISUAL_LABELS:
             items = figure_items(info, results) if (labels or info.get("figkey")) else []
             png, w_, h_ = figure_copy_png(src, reg, items)
@@ -1604,7 +1644,7 @@ def compose_pages(layout, src, pages, units, vinfo, results, body, out_path, tr)
                 lst = "<div style='font-size:%.2fpt'><p style='color:#888;font-size:6.5pt;margin:0'>图中文字%s</p>%s</div>" % (
                     size, "（%s 看图）" % VISION_NAME.get(os.environ.get("CLITRANS_ENGINE", ""), "模型") if info.get("figkey") else "（文字识别）" if info.get("ocr") else "",
                     figure_list_html(items, chunks, size))
-            return "<div style='margin:2pt 0 5pt 0'>%s%s</div>" % (slot_html(png, w_, h_, panel_w(reg.pno)), lst)
+            return "<div style='margin:2pt 0 5pt 0'>%s%s</div>" % (slot_html(png, w_, h_, panel_w(reg.pno), panel_h(reg.pno)), lst)
         return ""
 
     for u in units:
@@ -1635,14 +1675,29 @@ def compose_pages(layout, src, pages, units, vinfo, results, body, out_path, tr)
         W, H = w - 2 * 42, h - 2 * 40
 
         def lay(scale):
-            # draw on a page 1/scale times larger, stamped back at `scale`: everything shrinks evenly
-            st = chunks.story(body_html)
-            res_ = []
-            while True:
-                idx, more, filled = chunks.draw(st, W / scale, H / scale)
-                res_.append((idx, filled.y1, scale))
-                if not more or len(res_) > 30:
-                    return res_
+            # draw on a page 1/scale times larger, stamped back at `scale`: everything shrinks evenly.
+            # Story breaks pages on text lines only: a reserved image slot whose first line still fits
+            # runs past the page bottom, and its image then covers the text around it. Such a slot is
+            # pushed to the next page by a spacer that fills the rest of this one.
+            html_ = body_html
+            for _ in range(20):
+                st = chunks.story(html_)
+                res_, push = [], None
+                while True:
+                    idx, more, filled = chunks.draw(st, W / scale, H / scale)
+                    # Story may report more than the page it was given; show_pdf_page keeps the aspect
+                    # ratio and would centre the panel, shifting text away from the images stamped on it
+                    res_.append((idx, min(filled.y1, H / scale), scale))
+                    over = [(sid, r) for sid, r in chunks.slots.get(idx, []) if r.y1 > H / scale + 1 and r.y0 > 2]
+                    if over:
+                        push = over[0]
+                        break
+                    if not more or len(res_) > 30:
+                        return res_
+                sid, r = push
+                html_ = html_.replace("<p id='%s'" % sid, "<p style='height:%.1fpt;margin:0'>&#160;</p><p id='%s'" % (
+                    max(1.0, H / scale - r.y0 - 0.5), sid), 1)
+            return res_
 
         out = lay(1.0)
         # a few lines over the page: shrink slightly (down to 78 %) rather than add a nearly empty page

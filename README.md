@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.16-D8432E">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.17-D8432E">
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7%20%E2%80%93%2010-0F6E6E">
   <img alt="platform" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-supported-1C1B19">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-blue">
@@ -55,7 +55,7 @@
 
 ## 安装
 
-1. 在本仓库文件列表中点开最新的 [`verso-0.9.16.xpi`](verso-0.9.16.xpi)，再点 **Download raw file** 下载。
+1. 在本仓库文件列表中点开最新的 [`verso-0.9.17.xpi`](verso-0.9.17.xpi)，再点 **Download raw file** 下载。
    > 用 Firefox 下载时请右键链接选「另存为」，否则浏览器会尝试把它当作自己的扩展安装。
 2. 打开 Zotero → **工具 → 插件**（Tools → Plugins）→ 右上角齿轮 → **从文件安装插件…**（Install Plugin From File…），选中刚下载的 `.xpi`。
 3. 安装完成后无需重启。
@@ -383,6 +383,11 @@ node scripts/release.mjs check     # 测试，并检查最新的 .xpi 是否由�
 ---
 
 ## 更新日志
+
+**0.9.17**
+- 修复：整篇翻译中表格译文错位。带下标的符号（p_X、q_Y）或缩进的分组条目会让几行被并进一个格子，译文挤在一起、和符号对不上；现在每行单独翻译，译文写回原来的格子；
+- 表格里的符号、缩写、数字和单位（p_X、RR、500 ml）保持原样，不再被翻译；表格上方不再露出半截表题；
+- 左右对照 / 交替页 / 仅译文：很高的表格不再压住正文，这一页放不下时整张移到续页；修复部分页面的译文整体下移、和图片之间留出大片空白。
 
 **0.9.16**
 - 支持多个 ChatGPT 账号：设置 →「引擎」→「GPT 账号」→「添加账号…」，在浏览器里登录另一个账号即可；已用「Codex 多开助手」等方式登录的账号自动识别，也可以手动填写 CODEX_HOME 目录；
